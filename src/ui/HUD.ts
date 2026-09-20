@@ -23,12 +23,6 @@ export class HUD {
   private bestTimeEl: HTMLElement | null;
   private announcementEl: HTMLElement | null;
 
-  // DOM Elements - Results Modal
-  private resultsOverlayEl: HTMLElement | null;
-  private resultsHeadlineEl: HTMLElement | null;
-  private resultsTbodyEl: HTMLElement | null;
-  private restartBtnEl: HTMLElement | null;
-
   // Cache values to avoid layout thrashing
   private prevSpeed: number = -1;
   private prevGear: string = '';
@@ -44,7 +38,6 @@ export class HUD {
   private prevCurrentTimeText: string = '';
   private prevBestTimeText: string = '';
   private prevAnnouncementText: string = '';
-  private resultsDisplayed: boolean = false;
 
   // Throttling timer for 12.5 Hz DOM updates on text telemetry
   private textUpdateTimer: number = 0;
@@ -66,11 +59,13 @@ export class HUD {
     this.currentTimeEl = document.getElementById('hud-current-time');
     this.bestTimeEl = document.getElementById('hud-best-time');
     this.announcementEl = document.getElementById('announcement-text');
+  }
 
-    this.resultsOverlayEl = document.getElementById('race-results-overlay');
-    this.resultsHeadlineEl = document.getElementById('results-headline');
-    this.resultsTbodyEl = document.getElementById('results-tbody');
-    this.restartBtnEl = document.getElementById('btn-restart-race');
+  public setVisible(visible: boolean): void {
+    const el = document.getElementById('hud');
+    if (el) {
+      el.style.display = visible ? 'flex' : 'none';
+    }
   }
 
   public onGarageButtonClick(callback: () => void): void {
@@ -112,8 +107,9 @@ export class HUD {
   }
 
   public onRestartButtonClick(callback: () => void): void {
-    if (this.restartBtnEl) {
-      this.restartBtnEl.addEventListener('click', (e) => {
+    const btn = document.getElementById('btn-restart-race');
+    if (btn) {
+      btn.addEventListener('click', (e: MouseEvent) => {
         e.stopPropagation();
         this.hideResults();
         callback();
@@ -122,10 +118,10 @@ export class HUD {
   }
 
   public hideResults(): void {
-    if (this.resultsOverlayEl) {
-      this.resultsOverlayEl.style.display = 'none';
+    const el = document.getElementById('race-results-overlay');
+    if (el) {
+      el.style.display = 'none';
     }
-    this.resultsDisplayed = false;
   }
 
   public reset(): void {
@@ -224,11 +220,6 @@ export class HUD {
       this.textUpdateTimer = 0;
       this.updateThrottledText(raceManager, totalCheckpoints);
     }
-
-    // 8. Results Modal Check
-    if (raceManager.state === RaceState.RESULTS && !this.resultsDisplayed) {
-      this.showResults(raceManager);
-    }
   }
 
   private updateThrottledText(raceManager: RaceManager, totalCheckpoints: number): void {
@@ -291,54 +282,5 @@ export class HUD {
       this.bestTimeEl.textContent = bestFormatted;
       this.prevBestTimeText = bestFormatted;
     }
-  }
-
-  private showResults(raceManager: RaceManager): void {
-    this.resultsDisplayed = true;
-    if (!this.resultsOverlayEl || !this.resultsTbodyEl) return;
-
-    const results = raceManager.finishSystem.getResults(raceManager.positionManager);
-    const playerResult = results.results.find(r => r.isPlayer);
-    const playerPos = playerResult ? playerResult.position : 1;
-
-    // Headline
-    if (this.resultsHeadlineEl) {
-      if (playerPos === 1) {
-        this.resultsHeadlineEl.textContent = '🏆 VICTORY! — 1ST PLACE';
-        this.resultsHeadlineEl.style.color = '#7ee787';
-      } else if (playerPos === 2) {
-        this.resultsHeadlineEl.textContent = '🥈 2ND PLACE PODIUM';
-        this.resultsHeadlineEl.style.color = '#58a6ff';
-      } else if (playerPos === 3) {
-        this.resultsHeadlineEl.textContent = '🥉 3RD PLACE PODIUM';
-        this.resultsHeadlineEl.style.color = '#f0883e';
-      } else {
-        this.resultsHeadlineEl.textContent = `FINISHED — POSITION P${playerPos}`;
-        this.resultsHeadlineEl.style.color = '#c9d1d9';
-      }
-    }
-
-    // Standings Table Rows
-    let rowsHtml = '';
-    for (const res of results.results) {
-      const isPlayer = res.isPlayer;
-      const rowStyle = isPlayer
-        ? 'background: rgba(31, 111, 235, 0.25); font-weight: bold; color: #58a6ff;'
-        : 'color: #c9d1d9;';
-      const posBadge = res.position === 1 ? '🥇' : res.position === 2 ? '🥈' : res.position === 3 ? '🥉' : `P${res.position}`;
-
-      rowsHtml += `
-        <tr style="border-bottom: 1px solid rgba(255,255,255,0.06); ${rowStyle}">
-          <td style="padding: 10px 8px;">${posBadge}</td>
-          <td style="padding: 10px 8px;">${res.name} ${isPlayer ? '<span style="font-size: 10px; background: #1f6feb; color: #fff; padding: 1px 5px; border-radius: 3px; margin-left: 4px;">YOU</span>' : ''}</td>
-          <td style="padding: 10px 8px; text-align: right;">${res.formattedBestLap}</td>
-          <td style="padding: 10px 8px; text-align: right;">${res.formattedTotalTime}</td>
-          <td style="padding: 10px 8px; text-align: right;">${res.gap}</td>
-        </tr>
-      `;
-    }
-
-    this.resultsTbodyEl.innerHTML = rowsHtml;
-    this.resultsOverlayEl.style.display = 'flex';
   }
 }

@@ -34,6 +34,11 @@ import { RainSystem } from '../rendering/RainSystem';
 import { TireSpraySystem } from '../rendering/TireSpraySystem';
 import { TrackSelectionModal } from '../ui/TrackSelectionModal';
 import { QualityManager, QualityProfile } from '../performance/QualityManager';
+import { ResultsModal } from '../ui/ResultsModal';
+import { ReplayRecorder } from '../replay/ReplayRecorder';
+import { ReplayPlayer } from '../replay/ReplayPlayer';
+import { ReplayUI } from '../replay/ReplayUI';
+import { ProgressionManager } from '../progression/ProgressionManager';
 
 export class Game {
   // Systems
@@ -61,9 +66,17 @@ export class Game {
   private settingsModal!: SettingsModal;
   private garageManager!: GarageManager;
   private trackSelectionModal!: TrackSelectionModal;
+  private resultsModal!: ResultsModal;
+  private replayRecorder!: ReplayRecorder;
+  private replayPlayer!: ReplayPlayer;
+  private replayUI!: ReplayUI;
   private assetManager!: AssetManager;
   private gameLoop!: GameLoop;
   public qualityManager!: QualityManager;
+
+  private isReplayMode: boolean = false;
+  private loadingOverlayEl: HTMLElement | null = null;
+  private wallCollisionsThisRace: number = 0;
 
   private boundResize: () => void;
 
@@ -76,6 +89,7 @@ export class Game {
     if (!canvas) {
       throw new Error('Canvas element #game-canvas not found.');
     }
+    this.loadingOverlayEl = document.getElementById('loading-overlay');
 
     // 1. Core Timing & Inputs
     this.time = new Time();
@@ -184,6 +198,7 @@ export class Game {
     this.physicsWorld = new PhysicsWorld(this.track, this.vehiclePhysics, (penetration: number) => {
       this.cameraManager.addShake(Math.min(0.8, penetration * 0.9));
       this.audioManager.triggerImpact(penetration);
+      this.wallCollisionsThisRace++;
     });
 
     // 6. Camera Initial Alignment
@@ -228,6 +243,18 @@ export class Game {
 
     this.raceManager.events.on(RaceEventType.RACE_FINISHED, () => {
       this.audioManager.triggerRaceFinish();
+      this.replayRecorder.stopRecording(this.raceManager.timer.raceTime);
+      this.resultsModal.show({
+        results: this.raceManager.finishSystem.getResults(this.raceManager.positionManager),
+        trackId: this.track.definition.id,
+        vehicleId: this.vehicle.definition.id,
+        difficulty: this.raceManager.config.difficulty,
+        weather: this.weatherManager.activeProfile.type,
+        totalLaps: this.raceManager.config.laps,
+        wallCollisions: this.wallCollisionsThisRace,
+        trackDistanceMeters: this.track.sampler.totalLength * this.raceManager.config.laps,
+        hasReplay: this.replayRecorder.hasReplay
+      });
     });
 
     this.aiSystem = new AISystem(this.track, initialAICount, initialDifficulty, GAME_CONFIG.race.totalLaps);
@@ -277,6 +304,12 @@ export class Game {
           this.weatherManager.setWeather(weatherKey as WeatherType, false);
         }
       },
+      onMasterVolumeChanged: (vol) => {
+        this.audioManager.setMasterVolume(vol);
+      },
+      onReducedMotionChanged: (enabled) => {
+        this.cameraManager.reducedMotion = enabled;
+      },
       onClosed: () => {
         canvas.focus();
       }
@@ -289,6 +322,13 @@ export class Game {
     // Apply initial quality configuration
     this.applyQualityProfile(this.qualityManager.currentProfile);
 
+    // Apply initial accessibility & audio settings from ProgressionManager
+    const progSettings = ProgressionManager.getInstance().getData().settings;
+    if (progSettings) {
+      this.audioManager.setMasterVolume(progSettings.masterVolume);
+      this.cameraManager.reducedMotion = progSettings.reducedMotion;
+    }
+
     // Phase 9 Multi-Track Selection Modal
     const trackOverlay = document.getElementById('track-selection-overlay') as HTMLElement;
     this.trackSelectionModal = new TrackSelectionModal(trackOverlay, {
@@ -300,6 +340,23 @@ export class Game {
       onClose: () => {
         canvas.focus();
       }
+    });
+
+    // Phase 11 Replay Subsystem
+    this.replayRecorder = new ReplayRecorder();
+    this.replayRecorder.startRecording(this.track.definition.id, this.vehicle.definition.id);
+    this.replayPlayer = new ReplayPlayer();
+    this.replayUI = new ReplayUI({
+      onExit: () => this.exitReplay()
+    });
+
+    // Phase 11 Results Modal
+    const resultsOverlay = document.getElementById('race-results-overlay') as HTMLElement;
+    this.resultsModal = new ResultsModal(resultsOverlay, {
+      onRaceAgain: () => this.restartRace(),
+      onWatchReplay: () => this.startReplay(),
+      onSelectTrack: () => this.openTrackSelector(),
+      onOpenGarage: () => this.openGarage()
     });
 
     this.hud.onGarageButtonClick(() => {
@@ -349,6 +406,14 @@ export class Game {
   private onFixedUpdate(dt: number): void {
     // 0. Poll active input states
     this.inputManager.update();
+
+    // 0b. If replay mode is active, handle exit input and skip physics simulation
+    if (this.isReplayMode) {
+      if (this.inputManager.consumeToggleSettings()) {
+        this.exitReplay();
+      }
+      return;
+    }
 
     // 1. Process Garage, Track Selector & Settings Modal Toggles
     if (this.inputManager.consumeToggleGarage()) {
@@ -425,6 +490,10 @@ export class Game {
 
       // Checkpoint & Lap Progression
       this.raceManager.updatePlayerProgression(this.vehiclePhysics.position, this.vehiclePhysics.trackDistance);
+
+      // Replay recording step (sampled at 15 Hz internally)
+      const aiPhysics = this.aiSystem.opponents.map(o => o.physics);
+      this.replayRecorder.update(dt, this.raceManager.timer.raceTime, this.vehiclePhysics, aiPhysics);
     } else if (this.raceManager.state === RaceState.FINISHED || this.raceManager.state === RaceState.RESULTS) {
       // Player coasts smoothly to halt after finish
       this.vehicleController.setEnabled(false);
@@ -445,6 +514,21 @@ export class Game {
   }
 
   private onRenderUpdate(dt: number, alpha: number): void {
+    // Replay mode playback path
+    if (this.isReplayMode) {
+      this.replayPlayer.update(
+        dt,
+        this.cameraManager.camera,
+        this.vehicle,
+        this.aiSystem
+      );
+      this.replayUI.update();
+      this.weatherManager.update(dt);
+      this.sceneManager.updateLightTarget(this.vehicle.group.position);
+      this.renderer.render(this.sceneManager.scene, this.cameraManager.camera);
+      return;
+    }
+
     // 1. Synchronize Visual Vehicle Meshes with Interpolated Physics States
     this.vehicle.syncWithPhysics(this.vehiclePhysics, alpha);
     this.aiSystem.syncVisuals(alpha);
@@ -531,6 +615,13 @@ export class Game {
    * Restarts the current race with full grid respawn and countdown.
    */
   public restartRace(): void {
+    if (this.isReplayMode) {
+      this.exitReplay();
+    }
+    this.resultsModal.hide();
+    this.wallCollisionsThisRace = 0;
+    this.replayRecorder.startRecording(this.track.definition.id, this.vehicle.definition.id);
+
     const playerSlot = this.track.startGrid.getPlayerSlot();
     this.vehiclePhysics.setSpawn(playerSlot.position, playerSlot.heading);
     this.vehicle.syncWithPhysics(this.vehiclePhysics);
@@ -603,6 +694,8 @@ export class Game {
    * Dynamically switch circuit preset, regenerate terrain/road, and respawn cars on grid.
    */
   private switchTrack(trackId: string): void {
+    this.showLoading(`LOADING CIRCUIT: ${trackId.toUpperCase()}...`);
+
     // 1. Remove old track, debug renderer & environment from scene
     this.sceneManager.scene.remove(this.track.group);
     this.sceneManager.scene.remove(this.trackDebugRenderer.group);
@@ -667,6 +760,10 @@ export class Game {
     this.applyQualityProfile(this.qualityManager.currentProfile);
     this.hud.reset();
     this.restartRace();
+
+    requestAnimationFrame(() => {
+      this.hideLoading();
+    });
   }
 
   /**
@@ -755,7 +852,53 @@ export class Game {
     this.aiSystem.dispose();
     this.garageManager.dispose();
     this.trackSelectionModal.close();
+    this.resultsModal.hide();
+    this.replayUI.hide();
     this.audioManager.dispose();
+  }
+
+  public startReplay(): void {
+    const replayData = this.replayRecorder.getRecordedData();
+    if (!replayData) return;
+    this.resultsModal.hide();
+    this.hud.setVisible(false);
+    this.isReplayMode = true;
+    this.replayPlayer.load(replayData);
+    this.replayUI.show(this.replayPlayer);
+  }
+
+  public exitReplay(): void {
+    this.isReplayMode = false;
+    this.replayPlayer.stop();
+    this.replayUI.hide();
+    this.hud.setVisible(true);
+    if (this.raceManager.state === RaceState.FINISHED || this.raceManager.state === RaceState.RESULTS) {
+      this.resultsModal.show({
+        results: this.raceManager.finishSystem.getResults(this.raceManager.positionManager),
+        trackId: this.track.definition.id,
+        vehicleId: this.vehicle.definition.id,
+        difficulty: this.raceManager.config.difficulty,
+        weather: this.weatherManager.activeProfile.type,
+        totalLaps: this.raceManager.config.laps,
+        wallCollisions: this.wallCollisionsThisRace,
+        trackDistanceMeters: this.track.sampler.totalLength * this.raceManager.config.laps,
+        hasReplay: this.replayRecorder.hasReplay
+      });
+    }
+  }
+
+  private showLoading(text?: string): void {
+    if (this.loadingOverlayEl) {
+      const textEl = document.getElementById('loading-text');
+      if (textEl && text) textEl.textContent = text;
+      this.loadingOverlayEl.style.display = 'flex';
+    }
+  }
+
+  private hideLoading(): void {
+    if (this.loadingOverlayEl) {
+      this.loadingOverlayEl.style.display = 'none';
+    }
   }
 
   public openGarage(): void {

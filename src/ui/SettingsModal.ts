@@ -1,6 +1,7 @@
 import { SteeringSystem, SteeringPreset, SteeringAssistMode } from '../vehicles/SteeringSystem';
 import { VEHICLE_PRESETS, VehicleConfig } from '../vehicles/VehicleConfig';
 import { AIDifficultyLevel } from '../game/race/RaceConfig';
+import { ProgressionManager } from '../progression/ProgressionManager';
 
 export interface SettingsModalCallbacks {
   onVehiclePresetChanged: (config: VehicleConfig) => void;
@@ -10,6 +11,8 @@ export interface SettingsModalCallbacks {
   onAIDifficultyChanged?: (difficulty: AIDifficultyLevel) => void;
   onAICountChanged?: (count: number) => void;
   onWeatherChanged?: (weather: 'CLEAR' | 'CLOUDY' | 'LIGHT_RAIN' | 'HEAVY_RAIN' | 'CYCLE') => void;
+  onMasterVolumeChanged?: (volume: number) => void;
+  onReducedMotionChanged?: (enabled: boolean) => void;
   onClosed: () => void;
 }
 
@@ -32,6 +35,9 @@ export class SettingsModal {
   private carPresetSelect!: HTMLSelectElement;
   private aiCountSelect!: HTMLSelectElement;
   private aiDifficultySelect!: HTMLSelectElement;
+  private volumeSlider!: HTMLInputElement;
+  private volumeVal!: HTMLElement;
+  private reducedMotionCheckbox!: HTMLInputElement;
 
   constructor(steeringSystem: SteeringSystem, callbacks: SettingsModalCallbacks) {
     this.steeringSystem = steeringSystem;
@@ -200,6 +206,30 @@ export class SettingsModal {
           </select>
         </div>
 
+        <!-- Audio Volume -->
+        <div style="margin-bottom: 20px;">
+          <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px;">
+            <label style="font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 0.08em;">Master Audio Volume</label>
+            <span id="val-master-volume" style="font-size: 13px; font-family: monospace; color: #58a6ff; font-weight: 700;">85%</span>
+          </div>
+          <input type="range" id="setting-master-volume" min="0" max="100" step="5" value="85" style="width: 100%; accent-color: #58a6ff; cursor: pointer;" />
+        </div>
+
+        <!-- Accessibility: Reduced Motion -->
+        <div style="margin-bottom: 24px; background: rgba(22, 27, 34, 0.6); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 12px 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div>
+              <label for="setting-reduced-motion" style="font-size: 12px; font-weight: 700; color: #ffffff; cursor: pointer;">
+                Reduced Motion (Camera Shake Dampener)
+              </label>
+              <div style="font-size: 11px; color: #8b949e; margin-top: 2px;">
+                Suppresses camera shake and aggressive impact feedback.
+              </div>
+            </div>
+            <input type="checkbox" id="setting-reduced-motion" style="width: 18px; height: 18px; accent-color: #58a6ff; cursor: pointer;" />
+          </div>
+        </div>
+
         <!-- Buttons -->
         <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 18px;">
           <button id="btn-reset-settings" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #c9d1d9; padding: 8px 14px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; text-transform: uppercase; letter-spacing: 0.05em; transition: background 0.15s;">Reset Defaults</button>
@@ -224,6 +254,9 @@ export class SettingsModal {
     this.carPresetSelect = container.querySelector('#setting-car-preset') as HTMLSelectElement;
     this.aiCountSelect = container.querySelector('#setting-ai-count') as HTMLSelectElement;
     this.aiDifficultySelect = container.querySelector('#setting-ai-difficulty') as HTMLSelectElement;
+    this.volumeSlider = container.querySelector('#setting-master-volume') as HTMLInputElement;
+    this.volumeVal = container.querySelector('#val-master-volume') as HTMLElement;
+    this.reducedMotionCheckbox = container.querySelector('#setting-reduced-motion') as HTMLInputElement;
 
     // Wire Event Listeners
     container.querySelector('#btn-close-settings')?.addEventListener('click', () => this.hide());
@@ -231,6 +264,20 @@ export class SettingsModal {
     container.querySelector('#btn-reset-settings')?.addEventListener('click', () => {
       this.steeringSystem.resetToDefaults();
       this.syncFromSettings();
+    });
+
+    this.volumeSlider.addEventListener('input', () => {
+      const pct = parseInt(this.volumeSlider.value, 10);
+      this.volumeVal.textContent = `${pct}%`;
+      const vol = pct / 100.0;
+      ProgressionManager.getInstance().updateAccessibilitySettings({ masterVolume: vol });
+      this.callbacks.onMasterVolumeChanged?.(vol);
+    });
+
+    this.reducedMotionCheckbox.addEventListener('change', () => {
+      const enabled = this.reducedMotionCheckbox.checked;
+      ProgressionManager.getInstance().updateAccessibilitySettings({ reducedMotion: enabled });
+      this.callbacks.onReducedMotionChanged?.(enabled);
     });
 
     this.weatherSelect.addEventListener('change', () => {
@@ -377,6 +424,16 @@ export class SettingsModal {
       const savedWeather = localStorage.getItem('racingGame.weather');
       if (savedWeather && this.weatherSelect) {
         this.weatherSelect.value = savedWeather;
+      }
+
+      const progSettings = ProgressionManager.getInstance().getData().settings;
+      if (this.volumeSlider && progSettings) {
+        const pct = Math.round(progSettings.masterVolume * 100);
+        this.volumeSlider.value = pct.toString();
+        this.volumeVal.textContent = `${pct}%`;
+      }
+      if (this.reducedMotionCheckbox && progSettings) {
+        this.reducedMotionCheckbox.checked = progSettings.reducedMotion;
       }
     } catch {}
   }

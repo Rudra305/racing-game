@@ -13,6 +13,7 @@ export interface CameraConfig {
 export class CameraManager {
   public readonly camera: THREE.PerspectiveCamera;
   private config: CameraConfig;
+  public reducedMotion: boolean = false;
 
   // Persistent camera targets for smooth interpolation
   private currentLookAt: THREE.Vector3 = new THREE.Vector3();
@@ -43,6 +44,7 @@ export class CameraManager {
   }
 
   public addShake(intensity: number = 0.4): void {
+    if (this.reducedMotion) return;
     this.shakeIntensity = Math.min(1.0, this.shakeIntensity + intensity);
   }
 
@@ -67,7 +69,7 @@ export class CameraManager {
     // 1. Dynamic Distance (Purely Horizontal Acceleration Setback / Forward Braking Push)
     // Zero vertical displacement: strictly along forward vector
     this.smoothedAccel += (acceleration - this.smoothedAccel) * Math.min(1.0, 8.0 * delta);
-    const accelSetback = Math.max(-0.35, Math.min(0.45, this.smoothedAccel * 0.022));
+    const accelSetback = this.reducedMotion ? 0 : Math.max(-0.35, Math.min(0.45, this.smoothedAccel * 0.022));
     const effectiveDistance = this.config.distance + accelSetback;
     const effectiveHeight = this.config.height;
 

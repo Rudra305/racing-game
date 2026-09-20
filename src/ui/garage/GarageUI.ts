@@ -3,6 +3,7 @@ import { VehicleDefinition } from '../../vehicles/VehicleDefinition';
 import { VehicleCustomization } from '../../vehicles/VehicleCustomization';
 import { VehicleStatsPanel } from './VehicleStatsPanel';
 import { CustomizationPanel } from './CustomizationPanel';
+import { ProgressionManager } from '../../progression/ProgressionManager';
 
 export interface GarageUIEvents {
   onCategorySelect: (category: VehicleCategory) => void;
@@ -12,6 +13,7 @@ export interface GarageUIEvents {
   onCustomizationReset: () => void;
   onAutoRotateToggle: () => void;
   onSelectTrack?: () => void;
+  onDebugUnlockToggle?: () => void;
   onStartRace: () => void;
   onClose: () => void;
 }
@@ -35,8 +37,12 @@ export class GarageUI {
         <!-- TOP HEADER -->
         <header class="garage-header">
           <div class="garage-brand">
-            <span class="brand-badge">PHASE 6</span>
-            <span class="brand-title">APEX GARAGE & WORKSHOP</span>
+            <span class="brand-badge">CAREER GARAGE</span>
+            <span class="brand-title">APEX WORKSHOP</span>
+            <span class="driver-lvl-badge" id="garage-driver-level" style="background: rgba(88, 166, 255, 0.15); border: 1px solid rgba(88, 166, 255, 0.35); color: #79c0ff; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 4px; margin-left: 10px; font-family: monospace;">⭐ LVL 1</span>
+            <button id="btn-debug-unlock-garage" style="background: rgba(210,153,34,0.15); border: 1px solid #d29922; color: #f1e05a; font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 4px; cursor: pointer; margin-left: 8px;">
+              🔓 UNLOCK ALL (DEV)
+            </button>
           </div>
 
           <!-- Category Navigation Tabs -->
@@ -197,6 +203,16 @@ export class GarageUI {
       });
     }
 
+    // Debug unlock toggle
+    const debugBtn = this.overlay.querySelector<HTMLButtonElement>('#btn-debug-unlock-garage');
+    if (debugBtn) {
+      debugBtn.addEventListener('click', () => {
+        if (this.events.onDebugUnlockToggle) {
+          this.events.onDebugUnlockToggle();
+        }
+      });
+    }
+
     // Category tabs
     const catTabs = this.overlay.querySelectorAll<HTMLButtonElement>('.cat-tab');
     catTabs.forEach(tab => {
@@ -260,18 +276,32 @@ export class GarageUI {
     if (count) count.textContent = `${vehicles.length} CARS`;
     if (!list) return;
 
+    const progression = ProgressionManager.getInstance();
+    const progData = progression.getData();
+    const lvlEl = this.overlay.querySelector<HTMLElement>('#garage-driver-level');
+    if (lvlEl) {
+      lvlEl.textContent = `⭐ LVL ${progData.playerLevel} • ${progData.credits.toLocaleString()} CR`;
+    }
+    const devBtn = this.overlay.querySelector<HTMLElement>('#btn-debug-unlock-garage');
+    if (devBtn) {
+      devBtn.textContent = progData.debugUnlockAll ? '✓ ALL UNLOCKED (DEV)' : '🔓 UNLOCK ALL (DEV)';
+    }
+
     list.innerHTML = vehicles.map(v => {
       const isSelected = v.id === selectedVehicleId;
       const isPending = v.visuals.isModelPending;
+      const isUnlocked = progression.isVehicleUnlocked(v.id);
+      const unlockReq = progression.getVehicleUnlockRequirement(v.id);
+
       return `
-        <button class="roster-card ${isSelected ? 'selected' : ''}" data-vehicle-id="${v.id}">
+        <button class="roster-card ${isSelected ? 'selected' : ''} ${!isUnlocked ? 'locked' : ''}" data-vehicle-id="${v.id}" style="${!isUnlocked ? 'opacity: 0.65; border-color: rgba(248, 81, 73, 0.25);' : ''}">
           <div class="roster-card-header">
             <span class="roster-name">${v.name}</span>
             <span class="roster-role">${v.meta.role}</span>
           </div>
           <div class="roster-card-footer">
-            <span class="roster-badge ${isPending ? 'pending' : 'unlocked'}" style="${isPending ? 'background: rgba(210,153,34,0.15); color: #d29922; border: 1px solid rgba(210,153,34,0.4);' : ''}">
-              ${isPending ? '⏳ MODEL NEEDED' : '✓ READY TO RACE'}
+            <span class="roster-badge ${!isUnlocked ? 'locked' : (isPending ? 'pending' : 'unlocked')}" style="${!isUnlocked ? 'background: rgba(248,81,73,0.15); color: #f85149; border: 1px solid rgba(248,81,73,0.3);' : (isPending ? 'background: rgba(210,153,34,0.15); color: #d29922; border: 1px solid rgba(210,153,34,0.4);' : '')}">
+              ${!isUnlocked ? `🔒 ${unlockReq}` : (isPending ? '⏳ MODEL NEEDED' : '✓ READY TO RACE')}
             </span>
             <span class="roster-drivetrain">${v.config.transmission.driveType} • ${Math.round(v.config.engine.power)} HP</span>
           </div>
@@ -332,6 +362,24 @@ export class GarageUI {
       def.visuals.applicableCustomizations ?? (def.visuals.supportsAdvancedCustomization ? { primaryColor: true, secondaryColor: true, accentColor: true, wheelColor: true } : { primaryColor: true, wheelColor: true }),
       def.name
     );
+
+    // Update race button based on unlock state
+    const raceBtn = this.overlay.querySelector<HTMLButtonElement>('#btn-start-race');
+    const isUnlocked = ProgressionManager.getInstance().isVehicleUnlocked(def.id);
+    const unlockReq = ProgressionManager.getInstance().getVehicleUnlockRequirement(def.id);
+    if (raceBtn) {
+      if (!isUnlocked) {
+        raceBtn.disabled = true;
+        raceBtn.style.opacity = '0.5';
+        raceBtn.style.cursor = 'not-allowed';
+        raceBtn.textContent = `🔒 ${unlockReq?.toUpperCase() || 'LOCKED'}`;
+      } else {
+        raceBtn.disabled = false;
+        raceBtn.style.opacity = '1.0';
+        raceBtn.style.cursor = 'pointer';
+        raceBtn.textContent = '🏎️ START RACE [ENTER] ➔';
+      }
+    }
 
     // Render tech specs
     this.renderTechSpecs(def);

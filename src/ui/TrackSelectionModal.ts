@@ -1,5 +1,7 @@
 import { TrackDefinition } from '../tracks/TrackTypes';
 import { TrackManager } from '../tracks/TrackManager';
+import { ProgressionManager } from '../progression/ProgressionManager';
+import { RaceTimer } from '../game/race/RaceTimer';
 
 export interface TrackSelectionCallbacks {
   onSelectTrack: (trackId: string) => void;
@@ -106,6 +108,8 @@ export class TrackSelectionModal {
 
   private render(): void {
     const tracks = TrackManager.getAvailableTracks();
+    const progression = ProgressionManager.getInstance();
+    const isDebugUnlocked = progression.getData().debugUnlockAll;
 
     this.overlay.innerHTML = `
       <div style="
@@ -146,11 +150,24 @@ export class TrackSelectionModal {
             <div>
               <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 4px;">
                 <span style="background: rgba(88, 166, 255, 0.15); color: #58a6ff; font-weight: 800; font-size: 11px; padding: 3px 8px; border-radius: 4px; letter-spacing: 0.12em; text-transform: uppercase;">
-                  PHASE 9
+                  CAREER CIRCUITS
                 </span>
                 <h2 style="font-size: 20px; font-weight: 800; letter-spacing: -0.01em; margin: 0; color: #ffffff;">
                   CIRCUIT DIRECTORY
                 </h2>
+                <button id="btn-debug-unlock-track" style="
+                  background: ${isDebugUnlocked ? 'rgba(46, 160, 67, 0.2)' : 'rgba(210, 153, 34, 0.15)'};
+                  border: 1px solid ${isDebugUnlocked ? '#2ea043' : '#d29922'};
+                  color: ${isDebugUnlocked ? '#7ee787' : '#f1e05a'};
+                  font-size: 10px;
+                  font-weight: 800;
+                  padding: 3px 8px;
+                  border-radius: 4px;
+                  cursor: pointer;
+                  margin-left: 8px;
+                ">
+                  ${isDebugUnlocked ? '✓ ALL UNLOCKED (DEV)' : '🔓 UNLOCK ALL (DEV)'}
+                </button>
               </div>
               <p style="margin: 0; font-size: 13px; color: #8b949e;">
                 Select a high-fidelity racing circuit with distinct biomes, elevation relief, and tuned racing lines.
@@ -187,6 +204,10 @@ export class TrackSelectionModal {
                                (this.currentTrackId === 'canyon-diablo' && track.id === 'desert-canyon') ||
                                (this.currentTrackId === 'grand-prix' && track.id === 'gp-technical');
 
+              const isUnlocked = progression.isTrackUnlocked(track.id);
+              const unlockReq = progression.getTrackUnlockRequirement(track.id);
+              const pb = progression.getPersonalBest(track.id);
+
               const difficultyColor = track.difficulty === 'Technical' ? '#d29922' :
                                       track.difficulty === 'High-Speed' ? '#f85149' :
                                       track.difficulty === 'Expert' ? '#a371f7' : '#3fb950';
@@ -196,9 +217,9 @@ export class TrackSelectionModal {
                                  track.environmentPreset === 'grand-prix' ? '🏁 Grand Prix' : '⛰️ Alpine Pass';
 
               return `
-                <div class="circuit-card ${isActive ? 'active' : ''}" data-track-id="${track.id}" style="
+                <div class="circuit-card ${isActive ? 'active' : ''} ${!isUnlocked ? 'locked' : ''}" data-track-id="${track.id}" data-unlocked="${isUnlocked}" style="
                   background: ${isActive ? 'rgba(88, 166, 255, 0.07)' : 'rgba(22, 27, 34, 0.7)'};
-                  border: 1px solid ${isActive ? 'rgba(88, 166, 255, 0.6)' : 'rgba(255, 255, 255, 0.1)'};
+                  border: 1px solid ${isActive ? 'rgba(88, 166, 255, 0.6)' : !isUnlocked ? 'rgba(248, 81, 73, 0.25)' : 'rgba(255, 255, 255, 0.1)'};
                   border-radius: 10px;
                   padding: 16px;
                   display: flex;
@@ -206,7 +227,8 @@ export class TrackSelectionModal {
                   justify-content: space-between;
                   transition: all 0.2s ease;
                   position: relative;
-                  cursor: pointer;
+                  opacity: ${isUnlocked ? '1.0' : '0.65'};
+                  cursor: ${isUnlocked ? 'pointer' : 'not-allowed'};
                 ">
                   <!-- Badges Top Row -->
                   <div>
@@ -214,8 +236,8 @@ export class TrackSelectionModal {
                       <span style="font-size: 11px; font-weight: 700; color: #8b949e; background: rgba(255,255,255,0.06); padding: 3px 7px; border-radius: 4px;">
                         ${biomeBadge}
                       </span>
-                      <span style="font-size: 11px; font-weight: 800; color: ${difficultyColor}; border: 1px solid ${difficultyColor}44; background: ${difficultyColor}18; padding: 2px 7px; border-radius: 4px; text-transform: uppercase;">
-                        ${track.difficulty || 'Balanced'}
+                      <span style="font-size: 11px; font-weight: 800; color: ${isUnlocked ? difficultyColor : '#8b949e'}; border: 1px solid ${difficultyColor}44; background: ${difficultyColor}18; padding: 2px 7px; border-radius: 4px; text-transform: uppercase;">
+                        ${!isUnlocked ? `🔒 ${unlockReq}` : (track.difficulty || 'Balanced')}
                       </span>
                     </div>
 
@@ -237,9 +259,15 @@ export class TrackSelectionModal {
                     <div style="font-size: 12px; color: #58a6ff; font-weight: 600; margin-bottom: 8px;">
                       ${track.tagline || ''}
                     </div>
-                    <p style="font-size: 12px; color: #8b949e; line-height: 1.45; margin: 0 0 14px 0;">
+                    <p style="font-size: 12px; color: #8b949e; line-height: 1.45; margin: 0 0 12px 0;">
                       ${track.description}
                     </p>
+
+                    <!-- Personal Best Record Strip -->
+                    <div style="background: rgba(88, 166, 255, 0.08); border: 1px solid rgba(88, 166, 255, 0.2); border-radius: 6px; padding: 6px 10px; margin-bottom: 10px; font-size: 11px; font-family: monospace; display: flex; justify-content: space-between; align-items: center;">
+                      <span style="color: #79c0ff; font-weight: 700;">★ PERSONAL BEST</span>
+                      <span style="color: #c9d1d9;">${pb ? `LAP ${RaceTimer.formatTime(pb.bestLap)}` : '--:--.---'}</span>
+                    </div>
 
                     <!-- Circuit Specs Matrix -->
                     <div style="
@@ -272,21 +300,21 @@ export class TrackSelectionModal {
                   </div>
 
                   <!-- Select Button -->
-                  <button class="btn-select-track" data-track-id="${track.id}" style="
+                  <button class="btn-select-track" data-track-id="${track.id}" data-unlocked="${isUnlocked}" style="
                     width: 100%;
                     padding: 9px 14px;
                     border-radius: 6px;
                     font-size: 12px;
                     font-weight: 800;
                     letter-spacing: 0.06em;
-                    cursor: pointer;
-                    border: ${isActive ? '1px solid #3fb950' : '1px solid rgba(88, 166, 255, 0.4)'};
-                    background: ${isActive ? '#238636' : 'rgba(88, 166, 255, 0.12)'};
-                    color: #ffffff;
+                    cursor: ${isUnlocked ? 'pointer' : 'not-allowed'};
+                    border: ${isActive ? '1px solid #3fb950' : isUnlocked ? '1px solid rgba(88, 166, 255, 0.4)' : '1px solid rgba(248, 81, 73, 0.3)'};
+                    background: ${isActive ? '#238636' : isUnlocked ? 'rgba(88, 166, 255, 0.12)' : 'rgba(248, 81, 73, 0.1)'};
+                    color: ${isUnlocked ? '#ffffff' : '#f85149'};
                     text-transform: uppercase;
                     transition: all 0.15s;
                   ">
-                    ${isActive ? '✓ ACTIVE CIRCUIT' : 'SELECT CIRCUIT ➔'}
+                    ${isActive ? '✓ ACTIVE CIRCUIT' : isUnlocked ? 'SELECT CIRCUIT ➔' : `🔒 ${unlockReq?.toUpperCase() || 'LOCKED'}`}
                   </button>
                 </div>
               `;
@@ -317,10 +345,20 @@ export class TrackSelectionModal {
       closeBtn.addEventListener('click', () => this.close());
     }
 
+    const debugBtn = this.overlay.querySelector('#btn-debug-unlock-track');
+    if (debugBtn) {
+      debugBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        progression.toggleDebugUnlockAll();
+        this.render();
+      });
+    }
+
     const cards = this.overlay.querySelectorAll<HTMLElement>('.circuit-card');
     cards.forEach((card) => {
       const trackId = card.getAttribute('data-track-id');
-      if (!trackId) return;
+      const isUnlocked = card.getAttribute('data-unlocked') === 'true';
+      if (!trackId || !isUnlocked) return;
 
       card.addEventListener('mouseenter', () => {
         card.style.borderColor = 'rgba(88, 166, 255, 0.8)';
@@ -341,7 +379,8 @@ export class TrackSelectionModal {
     const selectBtns = this.overlay.querySelectorAll<HTMLElement>('.btn-select-track');
     selectBtns.forEach((btn) => {
       const trackId = btn.getAttribute('data-track-id');
-      if (!trackId) return;
+      const isUnlocked = btn.getAttribute('data-unlocked') === 'true';
+      if (!trackId || !isUnlocked) return;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         this.selectTrack(trackId);

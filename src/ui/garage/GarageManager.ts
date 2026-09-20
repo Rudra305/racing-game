@@ -5,6 +5,7 @@ import { VehicleCustomization, loadGarageSaveData, saveGarageSaveData } from '..
 import { GarageState } from './GarageState';
 import { GarageUI } from './GarageUI';
 import { VehiclePreview } from './VehiclePreview';
+import { ProgressionManager } from '../../progression/ProgressionManager';
 
 export interface GarageManagerCallbacks {
   onStartRace: (def: VehicleDefinition, customization: VehicleCustomization) => void;
@@ -55,6 +56,10 @@ export class GarageManager {
         if (this.callbacks.onSelectTrack) {
           this.callbacks.onSelectTrack();
         }
+      },
+      onDebugUnlockToggle: () => {
+        ProgressionManager.getInstance().toggleDebugUnlockAll();
+        this.syncUI();
       },
       onStartRace: () => this.startRace(),
       onClose: () => this.close()
@@ -160,6 +165,9 @@ export class GarageManager {
   }
 
   public startRace(): void {
+    const isUnlocked = ProgressionManager.getInstance().isVehicleUnlocked(this.state.selectedVehicleId);
+    if (!isUnlocked) return;
+
     const def = VehicleRegistry.getOrThrow(this.state.selectedVehicleId);
     const cust = this.getActiveCustomization(def);
     this.close();
