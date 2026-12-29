@@ -35,6 +35,7 @@ import { TireSpraySystem } from '../rendering/TireSpraySystem';
 import { TrackSelectionModal } from '../ui/TrackSelectionModal';
 import { QualityManager, QualityProfile } from '../performance/QualityManager';
 import { ResultsModal } from '../ui/ResultsModal';
+import { PauseOverlay, PauseReason } from '../ui/PauseOverlay';
 import { ReplayRecorder } from '../replay/ReplayRecorder';
 import { ReplayPlayer } from '../replay/ReplayPlayer';
 import { ReplayUI } from '../replay/ReplayUI';
@@ -67,6 +68,7 @@ export class Game {
   private garageManager!: GarageManager;
   private trackSelectionModal!: TrackSelectionModal;
   private resultsModal!: ResultsModal;
+  private pauseOverlay!: PauseOverlay;
   private replayRecorder!: ReplayRecorder;
   private replayPlayer!: ReplayPlayer;
   private replayUI!: ReplayUI;
@@ -75,13 +77,22 @@ export class Game {
   public qualityManager!: QualityManager;
 
   private isReplayMode: boolean = false;
+  private isPaused: boolean = false;
+  private pauseReason: PauseReason = 'manual';
   private loadingOverlayEl: HTMLElement | null = null;
   private wallCollisionsThisRace: number = 0;
+  private reducedMotionMediaQuery: MediaQueryList | null = null;
 
   private boundResize: () => void;
+  private boundVisibilityChange: () => void;
+  private boundWindowBlur: () => void;
+  private boundReducedMotionChange: (event: MediaQueryListEvent) => void;
 
   constructor() {
     this.boundResize = this.onWindowResize.bind(this);
+    this.boundVisibilityChange = this.onVisibilityChange.bind(this);
+    this.boundWindowBlur = this.onWindowBlur.bind(this);
+    this.boundReducedMotionChange = this.onReducedMotionPreferenceChange.bind(this);
   }
 
   public init(): void {
@@ -174,7 +185,7 @@ export class Game {
       },
       onClose: () => {
         this.audioManager.stopWorkshopMusic();
-        canvas.focus();
+        this.handleModalClosed();
       }
     });
 
@@ -311,7 +322,7 @@ export class Game {
         this.cameraManager.reducedMotion = enabled;
       },
       onClosed: () => {
-        canvas.focus();
+        this.handleModalClosed();
       }
     });
     this.settingsModal.setAIDifficulty(initialDifficulty);
@@ -322,11 +333,20 @@ export class Game {
     // Apply initial quality configuration
     this.applyQualityProfile(this.qualityManager.currentProfile);
 
-    // Apply initial accessibility & audio settings from ProgressionManager
+    // Apply initial accessibility & audio settings from ProgressionManager.
+    // Reduced motion honours the OS preference until the player explicitly toggles it.
+    this.reducedMotionMediaQuery = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+    this.reducedMotionMediaQuery?.addEventListener?.('change', this.boundReducedMotionChange);
+
     const progSettings = ProgressionManager.getInstance().getData().settings;
     if (progSettings) {
       this.audioManager.setMasterVolume(progSettings.masterVolume);
-      this.cameraManager.reducedMotion = progSettings.reducedMotion;
+      const prefersReduced = this.reducedMotionMediaQuery?.matches ?? false;
+      this.cameraManager.reducedMotion = progSettings.reducedMotionExplicit
+        ? progSettings.reducedMotion
+        : prefersReduced;
     }
 
     // Phase 9 Multi-Track Selection Modal
@@ -359,18 +379,41 @@ export class Game {
       onOpenGarage: () => this.openGarage()
     });
 
+    // In-race Pause Menu (Esc / gamepad Start / auto-pause on tab or window blur)
+    this.pauseOverlay = new PauseOverlay({
+      onResume: () => this.resumeRace(),
+      onRestart: () => this.restartRace(),
+      onGarage: () => this.openGarage(),
+      onSettings: () => {
+        this.pauseOverlay.hide();
+        this.settingsModal.show();
+      }
+    });
+
+    this.inputManager.onGamepadConnectionChanged = (connected, id) => {
+      if (!connected) {
+        this.hud.announce('Gamepad disconnected');
+        return;
+      }
+      const label = id.split('(')[0].trim() || 'Gamepad';
+      this.hud.announce(`${label} connected`);
+    };
+
     this.hud.onGarageButtonClick(() => {
       this.openGarage();
     });
 
     this.hud.onSettingsButtonClick(() => {
-      this.settingsModal.toggle();
+      this.toggleSettingsModal();
     });
 
     this.hud.onAudioButtonClick(() => {
       const isMuted = this.audioManager.toggleMute();
       this.hud.updateAudioButton(isMuted);
+      this.hud.announce(isMuted ? 'Audio muted' : 'Audio on');
     });
+
+    this.hud.updateAudioButton(this.audioManager.muted);
 
     this.hud.onRestartButtonClick(() => {
       this.restartRace();
@@ -388,10 +431,17 @@ export class Game {
 
     // 11. Event Listeners
     window.addEventListener('resize', this.boundResize);
+    document.addEventListener('visibilitychange', this.boundVisibilityChange);
+    window.addEventListener('blur', this.boundWindowBlur);
     canvas.setAttribute('tabindex', '0');
     canvas.focus();
     window.addEventListener('click', () => {
-      if (!this.settingsModal.visible) {
+      const modalVisible = this.settingsModal.visible ||
+        this.trackSelectionModal.visible ||
+        this.garageManager.isOpen ||
+        this.resultsModal.visible ||
+        this.pauseOverlay.visible;
+      if (!modalVisible) {
         canvas.focus();
       }
     });
@@ -404,60 +454,77 @@ export class Game {
   }
 
   private onFixedUpdate(dt: number): void {
-    // 0. Poll active input states
+    // 0. Poll active input states (keyboard, touch, gamepad)
     this.inputManager.update();
 
     // 0b. If replay mode is active, handle exit input and skip physics simulation
     if (this.isReplayMode) {
-      if (this.inputManager.consumeToggleSettings()) {
+      if (this.inputManager.consumePause() || this.inputManager.consumeToggleSettings()) {
         this.exitReplay();
       }
       return;
     }
 
-    // 1. Process Garage, Track Selector & Settings Modal Toggles
+    // 1. Context-aware Escape: close the top-most UI, resume if paused, else pause
+    if (this.inputManager.consumePause()) {
+      this.handleEscape();
+    }
+
+    // 2. Menu toggles. The pause overlay owns navigation while paused.
     if (this.inputManager.consumeToggleGarage()) {
-      this.toggleGarage();
+      if (!this.isPaused) this.toggleGarage();
     }
 
     if (this.inputManager.consumeToggleTrackSelect()) {
-      this.toggleTrackSelector();
+      const otherUiOpen = this.garageManager.isOpen ||
+        this.settingsModal.visible ||
+        this.resultsModal.visible ||
+        this.trackSelectionModal.visible;
+      if (!this.isPaused && !otherUiOpen) {
+        this.openTrackSelector();
+      }
     }
 
     if (this.inputManager.consumeToggleSettings()) {
-      if (this.garageManager.isOpen) {
+      if (this.isPaused) {
+        if (this.settingsModal.visible) this.settingsModal.hide();
+      } else if (this.garageManager.isOpen) {
         this.audioManager.stopWorkshopMusic();
         this.garageManager.close();
       } else if (this.trackSelectionModal.visible) {
         this.closeTrackSelector();
-      } else {
-        this.settingsModal.toggle();
+      } else if (!this.resultsModal.visible) {
+        this.toggleSettingsModal();
       }
     }
 
+    // 3. UI gate: freeze simulation and swallow every gameplay one-shot while a
+    // menu, overlay, or the pause state is active so inputs never leak through.
+    if (this.isSimulationBlocked()) {
+      this.vehicleController.setEnabled(false);
+      this.aiSystem.setEnabled(false);
+      // Discard stale one-shot presses so they cannot fire as soon as gameplay resumes
+      this.inputManager.clearOneShotRequests();
+      return;
+    }
+
+    // 4. In-race one-shot actions (only reachable during an unobstructed race)
     if (this.inputManager.consumeToggleAudio()) {
       const isMuted = this.audioManager.toggleMute();
       this.hud.updateAudioButton(isMuted);
+      this.hud.announce(isMuted ? 'Audio muted' : 'Audio on');
     }
 
-    // 2. Process Developer Jump Test (J)
     if (this.inputManager.consumeJump()) {
       this.vehiclePhysics.triggerJump(5.2);
       this.cameraManager.addShake(0.3);
     }
 
-    // 3. Process One-Shot Reset Input (R)
     if (this.inputManager.consumeReset()) {
       this.resetVehicle();
     }
 
-    // 4. Update Controller & AI based on Race / UI State
-    if (this.garageManager.isOpen || this.settingsModal.visible || this.trackSelectionModal.visible) {
-      // Pause inputs while in garage, settings menu, or circuit directory
-      this.vehicleController.setEnabled(false);
-      this.aiSystem.setEnabled(false);
-      return;
-    }
+    // 5. Update Controller & AI based on Race / UI State
 
     // Advance Race Countdown & Timers
     this.raceManager.update(dt);
@@ -529,6 +596,21 @@ export class Game {
       return;
     }
 
+    // Paused: silence active race audio, keep the frozen frame rendered, skip simulation
+    if (this.isPaused) {
+      this.audioManager.update(
+        this.vehiclePhysics.telemetry,
+        false,
+        dt,
+        false,
+        this.weatherManager.activeProfile.type,
+        0,
+        0
+      );
+      this.renderer.render(this.sceneManager.scene, this.cameraManager.camera);
+      return;
+    }
+
     // 1. Synchronize Visual Vehicle Meshes with Interpolated Physics States
     this.vehicle.syncWithPhysics(this.vehiclePhysics, alpha);
     this.aiSystem.syncVisuals(alpha);
@@ -559,9 +641,11 @@ export class Game {
     this.tireSpraySystem.update(dt, activeVehicles, this.weatherManager.activeProfile.roadWetness);
 
     // 2c. Update Reactive Web Audio Engine (including procedural rain, tire spray & thunder)
-    const isRaceActive = !this.garageManager.isOpen &&
+    const isRaceActive = !this.isPaused &&
+                         !this.garageManager.isOpen &&
                          !this.settingsModal.visible &&
                          !this.trackSelectionModal.visible &&
+                         !this.resultsModal.visible &&
                          (this.raceManager.state === RaceState.RACING || this.raceManager.state === RaceState.COUNTDOWN);
     this.audioManager.update(
       this.vehiclePhysics.telemetry,
@@ -585,18 +669,25 @@ export class Game {
     // 5. Update HUD Telemetry (Throttled internally for text, per-frame for speed/RPM)
     this.hud.update(dt, this.raceManager, this.vehiclePhysics, this.track.checkpoints.length);
 
-    // 6. Handle Developer Debug Key Toggles
-    if (this.inputManager.consumeTogglePerf()) {
-      this.perfMonitor.toggle();
-    }
-    if (this.inputManager.consumeToggleCollisions()) {
-      this.physicsWorld.toggleCollisionDebug(this.sceneManager.scene);
-    }
-    if (this.inputManager.consumeToggleCheckpoints()) {
-      this.track.toggleCheckpointDebug();
-    }
-    if (this.inputManager.consumeToggleTrackDebug()) {
-      this.trackDebugRenderer.toggle();
+    // 6. Handle Developer Debug Key Toggles (disabled while any UI is open)
+    const uiOpen = this.isPaused ||
+      this.garageManager.isOpen ||
+      this.settingsModal.visible ||
+      this.trackSelectionModal.visible ||
+      this.resultsModal.visible;
+    if (!uiOpen) {
+      if (this.inputManager.consumeTogglePerf()) {
+        this.perfMonitor.toggle();
+      }
+      if (this.inputManager.consumeToggleCollisions()) {
+        this.physicsWorld.toggleCollisionDebug(this.sceneManager.scene);
+      }
+      if (this.inputManager.consumeToggleCheckpoints()) {
+        this.track.toggleCheckpointDebug();
+      }
+      if (this.inputManager.consumeToggleTrackDebug()) {
+        this.trackDebugRenderer.toggle();
+      }
     }
 
     // 7. Update Performance, Environment & Vehicle Telemetry
@@ -611,6 +702,115 @@ export class Game {
     this.renderer.render(this.sceneManager.scene, this.cameraManager.camera);
   }
 
+  /** True whenever simulation, driving inputs, and in-race actions must stay frozen. */
+  private isSimulationBlocked(): boolean {
+    return this.isPaused ||
+      this.garageManager.isOpen ||
+      this.settingsModal.visible ||
+      this.trackSelectionModal.visible ||
+      this.resultsModal.visible;
+  }
+
+  /** Escape closes the top-most open UI, resumes a pause, or pauses an active race. */
+  private handleEscape(): void {
+    // Modals opened on top of the pause menu (settings, garage) take priority
+    // so Escape closes them first and returns to the pause menu.
+    if (this.settingsModal.visible) {
+      this.settingsModal.hide();
+      return;
+    }
+    if (this.garageManager.isOpen) {
+      this.audioManager.stopWorkshopMusic();
+      this.garageManager.close();
+      return;
+    }
+    if (this.trackSelectionModal.visible) {
+      this.closeTrackSelector();
+      return;
+    }
+    if (this.isPaused) {
+      this.resumeRace();
+      return;
+    }
+    if (this.resultsModal.visible) return;
+    this.pauseRace('manual');
+  }
+
+  private canPauseActiveRace(): boolean {
+    if (this.isReplayMode || this.isPaused) return false;
+    if (this.garageManager.isOpen || this.settingsModal.visible ||
+        this.trackSelectionModal.visible || this.resultsModal.visible) {
+      return false;
+    }
+    return this.raceManager.state === RaceState.RACING || this.raceManager.state === RaceState.COUNTDOWN;
+  }
+
+  private pauseRace(reason: PauseReason): void {
+    if (!this.canPauseActiveRace()) return;
+    this.setPaused(true, reason);
+    this.inputManager.clearInputs();
+    this.vehicleController.setEnabled(false);
+    this.aiSystem.setEnabled(false);
+    this.hud.announce(reason === 'manual' ? 'Game paused' : 'Game paused because the window lost focus');
+  }
+
+  private resumeRace(): void {
+    if (!this.isPaused) return;
+    this.setPaused(false);
+    this.inputManager.clearInputs();
+    document.getElementById('game-canvas')?.focus();
+    this.hud.announce('Race resumed');
+  }
+
+  private setPaused(paused: boolean, reason: PauseReason = this.pauseReason): void {
+    this.isPaused = paused;
+    this.pauseReason = reason;
+    if (paused) {
+      this.pauseOverlay.show(reason);
+    } else {
+      this.pauseOverlay.hide();
+    }
+  }
+
+  /** Restores focus after a modal closes, or re-surfaces the pause menu if the race is still paused. */
+  private handleModalClosed(): void {
+    if (this.isPaused) {
+      this.pauseOverlay.show(this.pauseReason);
+      return;
+    }
+    document.getElementById('game-canvas')?.focus();
+  }
+
+  private toggleSettingsModal(): void {
+    if (this.settingsModal.visible) {
+      this.settingsModal.hide();
+      return;
+    }
+    if (this.isPaused) {
+      this.pauseOverlay.hide();
+    }
+    this.settingsModal.show();
+  }
+
+  private onVisibilityChange(): void {
+    if (document.hidden) {
+      this.pauseRace('hidden');
+    }
+  }
+
+  private onWindowBlur(): void {
+    if (!document.hasFocus()) {
+      this.pauseRace('blur');
+    }
+  }
+
+  private onReducedMotionPreferenceChange(event: MediaQueryListEvent): void {
+    const settings = ProgressionManager.getInstance().getData().settings;
+    if (!settings.reducedMotionExplicit) {
+      this.cameraManager.reducedMotion = event.matches;
+    }
+  }
+
   /**
    * Restarts the current race with full grid respawn and countdown.
    */
@@ -618,6 +818,8 @@ export class Game {
     if (this.isReplayMode) {
       this.exitReplay();
     }
+    this.setPaused(false);
+    this.inputManager.clearInputs();
     this.resultsModal.hide();
     this.wallCollisionsThisRace = 0;
     this.replayRecorder.startRecording(this.track.definition.id, this.vehicle.definition.id);
@@ -842,6 +1044,10 @@ export class Game {
 
   public destroy(): void {
     window.removeEventListener('resize', this.boundResize);
+    document.removeEventListener('visibilitychange', this.boundVisibilityChange);
+    window.removeEventListener('blur', this.boundWindowBlur);
+    this.reducedMotionMediaQuery?.removeEventListener?.('change', this.boundReducedMotionChange);
+    this.pauseOverlay?.hide();
     this.gameLoop.stop();
     this.inputManager.destroy();
     this.renderer.destroy();
@@ -905,6 +1111,9 @@ export class Game {
     if (this.settingsModal.visible) {
       this.settingsModal.hide();
     }
+    if (this.pauseOverlay.visible) {
+      this.pauseOverlay.hide();
+    }
     this.audioManager.playWorkshopMusic();
     this.garageManager.open();
   }
@@ -925,6 +1134,9 @@ export class Game {
     }
     if (this.settingsModal.visible) {
       this.settingsModal.hide();
+    }
+    if (this.pauseOverlay.visible) {
+      this.pauseOverlay.hide();
     }
     this.trackSelectionModal.open(this.track.definition.id);
   }

@@ -2,6 +2,7 @@ import { SteeringSystem, SteeringPreset, SteeringAssistMode } from '../vehicles/
 import { VEHICLE_PRESETS, VehicleConfig } from '../vehicles/VehicleConfig';
 import { AIDifficultyLevel } from '../game/race/RaceConfig';
 import { ProgressionManager } from '../progression/ProgressionManager';
+import { ModalFocusTrap } from './ModalFocus';
 
 export interface SettingsModalCallbacks {
   onVehiclePresetChanged: (config: VehicleConfig) => void;
@@ -38,6 +39,7 @@ export class SettingsModal {
   private volumeSlider!: HTMLInputElement;
   private volumeVal!: HTMLElement;
   private reducedMotionCheckbox!: HTMLInputElement;
+  private focusTrap = new ModalFocusTrap();
 
   constructor(steeringSystem: SteeringSystem, callbacks: SettingsModalCallbacks) {
     this.steeringSystem = steeringSystem;
@@ -52,6 +54,9 @@ export class SettingsModal {
 
     const container = document.createElement('div');
     container.id = 'settings-modal-container';
+    container.setAttribute('role', 'dialog');
+    container.setAttribute('aria-modal', 'true');
+    container.setAttribute('aria-labelledby', 'settings-modal-title');
     container.style.cssText = `
       position: absolute;
       top: 0;
@@ -62,8 +67,10 @@ export class SettingsModal {
       backdrop-filter: blur(12px);
       z-index: 200;
       display: none;
-      align-items: center;
+      align-items: flex-start;
       justify-content: center;
+      overflow-y: auto;
+      padding: 16px;
       pointer-events: auto;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
     `;
@@ -75,21 +82,22 @@ export class SettingsModal {
         border-radius: 12px;
         width: 460px;
         max-width: 90vw;
+        margin: auto;
         padding: 28px 32px;
         box-shadow: 0 16px 48px rgba(0,0,0,0.7);
         color: #f0f6fc;
       ">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 14px;">
-          <h2 style="font-size: 18px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #58a6ff; display: flex; align-items: center; gap: 8px;">
-            <span>⚙️</span> Vehicle & Steering Settings
+          <h2 id="settings-modal-title" style="font-size: 18px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #58a6ff; display: flex; align-items: center; gap: 8px;">
+            <span aria-hidden="true">⚙️</span> Vehicle & Steering Settings
           </h2>
-          <button id="btn-close-settings" style="background: none; border: none; color: #8b949e; font-size: 20px; cursor: pointer; padding: 4px 8px; border-radius: 4px; transition: color 0.15s;">✕</button>
+          <button id="btn-close-settings" type="button" aria-label="Close settings" style="background: none; border: none; color: #8b949e; font-size: 20px; cursor: pointer; padding: 4px 8px; border-radius: 4px; transition: color 0.15s;">✕</button>
         </div>
 
         <!-- Circuit Track Selection -->
         <div style="margin-bottom: 20px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-            <label style="font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 0.08em;">Race Circuit (Track & Terrain)</label>
+            <label for="setting-track-preset" style="font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 0.08em;">Race Circuit (Track & Terrain)</label>
             <button id="btn-browse-circuits" style="background: rgba(88, 166, 255, 0.15); border: 1px solid rgba(88, 166, 255, 0.4); color: #58a6ff; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px; cursor: pointer; text-transform: uppercase;">
               Browse Directory ➔
             </button>
@@ -104,7 +112,7 @@ export class SettingsModal {
 
         <!-- Weather Condition -->
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">Race Weather Condition</label>
+          <label for="setting-weather-preset" style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">Race Weather Condition</label>
           <select id="setting-weather-preset" style="width: 100%; background: #161d27; border: 1px solid rgba(88, 166, 255, 0.4); color: #58a6ff; padding: 8px 12px; border-radius: 6px; font-size: 13px; font-family: monospace; cursor: pointer; font-weight: 700;">
             <option value="CLEAR" selected>☀️ Clear Sky (Golden Alpine Sunlight)</option>
             <option value="CLOUDY">⛅ Overcast (Soft Diffuse Lighting)</option>
@@ -117,7 +125,7 @@ export class SettingsModal {
         <!-- AI Grid & Difficulty -->
         <div style="display: flex; gap: 14px; margin-bottom: 20px;">
           <div style="flex: 1;">
-            <label style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">AI Opponents</label>
+            <label for="setting-ai-count" style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">AI Opponents</label>
             <select id="setting-ai-count" style="width: 100%; background: #161d27; border: 1px solid rgba(255,255,255,0.15); color: #fff; padding: 8px 10px; border-radius: 6px; font-size: 12px; font-family: monospace; cursor: pointer;">
               <option value="7">7 AI (8 Cars Total)</option>
               <option value="5" selected>5 AI (6 Cars Total)</option>
@@ -126,7 +134,7 @@ export class SettingsModal {
             </select>
           </div>
           <div style="flex: 1;">
-            <label style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">AI Difficulty</label>
+            <label for="setting-ai-difficulty" style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">AI Difficulty</label>
             <select id="setting-ai-difficulty" style="width: 100%; background: #161d27; border: 1px solid rgba(255,255,255,0.15); color: #fff; padding: 8px 10px; border-radius: 6px; font-size: 12px; font-family: monospace; cursor: pointer;">
               <option value="EASY">Easy (Relaxed)</option>
               <option value="NORMAL" selected>Normal (Balanced)</option>
@@ -138,7 +146,7 @@ export class SettingsModal {
 
         <!-- Graphics & Environment Quality -->
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">Graphics Quality</label>
+          <label for="setting-graphics-preset" style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">Graphics Quality</label>
           <select id="setting-graphics-preset" style="width: 100%; background: #161d27; border: 1px solid rgba(255,255,255,0.15); color: #fff; padding: 8px 12px; border-radius: 6px; font-size: 13px; font-family: monospace; cursor: pointer;">
             <option value="AUTO">AUTO (Dynamic Performance Guard)</option>
             <option value="HIGH" selected>HIGH (Full Visual Fidelity — 2048 Shadows)</option>
@@ -149,7 +157,7 @@ export class SettingsModal {
 
         <!-- Vehicle Preset -->
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">Vehicle Chassis Preset</label>
+          <label for="setting-car-preset" style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">Vehicle Chassis Preset</label>
           <select id="setting-car-preset" style="width: 100%; background: #161d27; border: 1px solid rgba(255,255,255,0.15); color: #fff; padding: 8px 12px; border-radius: 6px; font-size: 13px; font-family: monospace; cursor: pointer;">
             <option value="Sports">Apex GT-R (Sports Car — Balanced)</option>
             <option value="Supercar">Veloce Hyperion (Supercar — High Downforce)</option>
@@ -160,7 +168,7 @@ export class SettingsModal {
 
         <!-- Handling Preset -->
         <div style="margin-bottom: 20px;">
-          <label style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">Handling Mode Preset</label>
+          <label for="setting-preset" style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">Handling Mode Preset</label>
           <select id="setting-preset" style="width: 100%; background: #161d27; border: 1px solid rgba(255,255,255,0.15); color: #fff; padding: 8px 12px; border-radius: 6px; font-size: 13px; font-family: monospace; cursor: pointer;">
             <option value="Balanced">Balanced (Recommended Default)</option>
             <option value="Arcade">Arcade (High Response & Strong Assist)</option>
@@ -172,7 +180,7 @@ export class SettingsModal {
         <!-- Steering Sensitivity Slider -->
         <div style="margin-bottom: 20px;">
           <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px;">
-            <label style="font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 0.08em;">Steering Sensitivity</label>
+            <label for="setting-sensitivity" style="font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 0.08em;">Steering Sensitivity</label>
             <span id="val-sensitivity" style="font-size: 13px; font-family: monospace; color: #7ee787; font-weight: 700;">1.00x</span>
           </div>
           <input type="range" id="setting-sensitivity" min="0.25" max="2.0" step="0.05" value="1.0" style="width: 100%; accent-color: #58a6ff; cursor: pointer;" />
@@ -185,7 +193,7 @@ export class SettingsModal {
         <!-- Steering Return Speed Slider -->
         <div style="margin-bottom: 20px;">
           <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px;">
-            <label style="font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 0.08em;">Steering Return Speed (Centering)</label>
+            <label for="setting-return-speed" style="font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 0.08em;">Steering Return Speed (Centering)</label>
             <span id="val-return-speed" style="font-size: 13px; font-family: monospace; color: #7ee787; font-weight: 700;">5.5</span>
           </div>
           <input type="range" id="setting-return-speed" min="2.0" max="10.0" step="0.5" value="5.5" style="width: 100%; accent-color: #58a6ff; cursor: pointer;" />
@@ -197,7 +205,7 @@ export class SettingsModal {
 
         <!-- Steering Assist -->
         <div style="margin-bottom: 26px;">
-          <label style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">Counter-Steer Assist (Drift Stability)</label>
+          <label for="setting-assist" style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">Counter-Steer Assist (Drift Stability)</label>
           <select id="setting-assist" style="width: 100%; background: #161d27; border: 1px solid rgba(255,255,255,0.15); color: #fff; padding: 8px 12px; border-radius: 6px; font-size: 13px; font-family: monospace; cursor: pointer;">
             <option value="OFF">OFF (Full Manual Drift Counter-Steer)</option>
             <option value="LOW">LOW (Subtle Stabilization)</option>
@@ -209,7 +217,7 @@ export class SettingsModal {
         <!-- Audio Volume -->
         <div style="margin-bottom: 20px;">
           <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px;">
-            <label style="font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 0.08em;">Master Audio Volume</label>
+            <label for="setting-master-volume" style="font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 0.08em;">Master Audio Volume</label>
             <span id="val-master-volume" style="font-size: 13px; font-family: monospace; color: #58a6ff; font-weight: 700;">85%</span>
           </div>
           <input type="range" id="setting-master-volume" min="0" max="100" step="5" value="85" style="width: 100%; accent-color: #58a6ff; cursor: pointer;" />
@@ -433,7 +441,11 @@ export class SettingsModal {
         this.volumeVal.textContent = `${pct}%`;
       }
       if (this.reducedMotionCheckbox && progSettings) {
-        this.reducedMotionCheckbox.checked = progSettings.reducedMotion;
+        const systemPrefersReduced = typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        this.reducedMotionCheckbox.checked = progSettings.reducedMotionExplicit
+          ? progSettings.reducedMotion
+          : systemPrefersReduced;
       }
     } catch {}
   }
@@ -445,18 +457,22 @@ export class SettingsModal {
   }
 
   public show(): void {
+    if (this.isVisible) return;
     this.isVisible = true;
     this.syncFromSettings();
     if (this.modalEl) {
       this.modalEl.style.display = 'flex';
+      this.focusTrap.activate(this.modalEl, '#btn-close-settings');
     }
   }
 
   public hide(): void {
+    if (!this.isVisible) return;
     this.isVisible = false;
     if (this.modalEl) {
       this.modalEl.style.display = 'none';
     }
+    this.focusTrap.deactivate();
     this.callbacks.onClosed();
   }
 

@@ -4,6 +4,7 @@ import { RaceRewardResult } from '../progression/ProgressionTypes';
 import { AIDifficultyLevel } from '../game/race/RaceConfig';
 import { VehicleRegistry } from '../vehicles/VehicleRegistry';
 import { TrackManager } from '../tracks/TrackManager';
+import { ModalFocusTrap } from './ModalFocus';
 
 export interface ResultsModalCallbacks {
   onRaceAgain: () => void;
@@ -16,6 +17,7 @@ export class ResultsModal {
   private overlay: HTMLElement;
   private callbacks: ResultsModalCallbacks;
   private isVisible: boolean = false;
+  private focusTrap = new ModalFocusTrap();
 
   constructor(overlay: HTMLElement, callbacks: ResultsModalCallbacks) {
     this.overlay = overlay;
@@ -157,7 +159,7 @@ export class ResultsModal {
     }
 
     this.overlay.innerHTML = `
-      <div style="
+      <div role="dialog" aria-modal="true" aria-labelledby="results-title" style="
         background: #0f141c;
         border: 1px solid rgba(88, 166, 255, 0.35);
         border-radius: 14px;
@@ -177,7 +179,7 @@ export class ResultsModal {
           <span>${difficulty} AI • ${weather}</span>
         </div>
 
-        <h1 style="font-size: 28px; font-weight: 900; letter-spacing: -0.02em; margin-bottom: 12px; color: ${headlineColor}; display: flex; align-items: center; justify-content: center; gap: 10px;">
+        <h1 id="results-title" style="font-size: 28px; font-weight: 900; letter-spacing: -0.02em; margin-bottom: 12px; color: ${headlineColor}; display: flex; align-items: center; justify-content: center; gap: 10px;">
           <span>${medalEmoji}</span> ${headlineText}
         </h1>
 
@@ -316,6 +318,8 @@ export class ResultsModal {
 
     this.overlay.style.display = 'flex';
     this.isVisible = true;
+    const dialog = this.overlay.querySelector<HTMLElement>('[role="dialog"]');
+    this.focusTrap.activate(dialog ?? this.overlay, '#btn-results-restart');
 
     // Bind Button Click Handlers
     this.overlay.querySelector('#btn-results-restart')?.addEventListener('click', (e) => {
@@ -344,7 +348,9 @@ export class ResultsModal {
   }
 
   public hide(): void {
+    if (!this.isVisible) return;
     this.isVisible = false;
+    this.focusTrap.deactivate();
     this.overlay.style.display = 'none';
     this.overlay.innerHTML = '';
   }

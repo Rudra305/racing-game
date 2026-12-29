@@ -50,6 +50,7 @@ export class ProgressionManager {
       },
       settings: {
         reducedMotion: false,
+        reducedMotionExplicit: false,
         masterVolume: 0.85,
         engineVolume: 0.90
       },
@@ -181,7 +182,11 @@ export class ProgressionManager {
   }
 
   public updateAccessibilitySettings(settings: Partial<UserAccessibilitySettings>): void {
-    this.data.settings = { ...this.data.settings, ...settings };
+    const patch: Partial<UserAccessibilitySettings> = { ...settings };
+    if (patch.reducedMotion !== undefined && patch.reducedMotionExplicit === undefined) {
+      patch.reducedMotionExplicit = true;
+    }
+    this.data.settings = { ...this.data.settings, ...patch };
     this.saveData();
     this.notify();
   }

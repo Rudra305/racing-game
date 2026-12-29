@@ -103,7 +103,19 @@ export class HUD {
     if (btn) {
       btn.textContent = isMuted ? '🔇 MUTED (M)' : '🔊 AUDIO (M)';
       btn.style.color = isMuted ? '#f85149' : '#58a6ff';
+      btn.setAttribute('aria-pressed', isMuted ? 'true' : 'false');
     }
+  }
+
+  /** Announces short status messages to assistive technology via the dedicated live region. */
+  public announce(message: string): void {
+    const el = document.getElementById('sr-announcer');
+    if (!el) return;
+    el.textContent = '';
+    // A microtask lets repeated identical announcements be re-announced reliably.
+    queueMicrotask(() => {
+      el.textContent = message;
+    });
   }
 
   public onRestartButtonClick(callback: () => void): void {
