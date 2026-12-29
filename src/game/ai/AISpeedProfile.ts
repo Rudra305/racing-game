@@ -15,7 +15,8 @@ export interface SpeedEnvelopeOptions {
 
 const AIR_DENSITY = 1.225;
 const GRAVITY = 9.81;
-// Matches the lateral friction ceiling enforced in TireSystem (muTire = 1.18).
+// Cornering grip the AI plans with. Tires peak higher (PEAK_LATERAL_MU = 1.4) but the
+// envelope leaves headroom for line corrections, trail braking and load sensitivity.
 const TIRE_MU = 1.18;
 
 function steerCurvatureAt(speedMs: number, maxSteerAngle: number, wheelBase: number): number {
@@ -43,7 +44,9 @@ export function computeSpeedEnvelope(
   if (count === 0) return speeds;
 
   const ds = totalLength / count;
-  const gripUsage = options.gripUsage ?? 0.9;
+  // Peak lateral force arrives at a real slip angle and the tires lose some grip to load
+  // sensitivity and combined slip, so the AI plans corners at 85% of the friction ceiling.
+  const gripUsage = options.gripUsage ?? 0.85;
   const surfaceGrip = options.surfaceGrip ?? 1.0;
   const maxSpeed = options.maxSpeed ?? 92;
   const minSpeed = options.minSpeed ?? 7;

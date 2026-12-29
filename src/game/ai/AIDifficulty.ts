@@ -83,7 +83,7 @@ export const AI_DIFFICULTY_PROFILES: Record<AIDifficultyLevel, AIDifficultyProfi
     errorIntensity: 0.08
   },
   [AIDifficultyLevel.EXPERT]: {
-    targetSpeedFactor: 0.972,
+    targetSpeedFactor: 0.945,
     maxSpeedCapMs: 999.0,
     brakingAggression: 1.00,
     brakingDistanceMultiplier: 0.98,

@@ -39,11 +39,12 @@ export class AISpeedController {
       // Fine throttle modulation near target speed
       targetThrottle = Math.max(0.2, Math.min(1.0, 0.5 + speedDiff * 0.6));
       targetBrake = 0;
-    } else if (speedDiff < -1.0) {
-      // Progressive threshold braking scaled by aggression
+    } else if (speedDiff < -0.35) {
+      // Threshold braking: respond firmly to small overspeeds so the car settles onto the
+      // corner-entry speed instead of arriving several km/h hot and running wide.
       const excess = -speedDiff;
       targetThrottle = 0;
-      targetBrake = Math.min(1.0, excess * 0.18 * Math.max(0.5, brakingAggression));
+      targetBrake = Math.min(1.0, (0.12 + excess * 0.3) * Math.max(0.5, brakingAggression));
     } else {
       // Coasting / maintenance in sweet spot
       targetThrottle = Math.max(0.05, Math.min(0.40, speedDiff * 0.35));
