@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "compress:models": "node scripts/compress-vehicle-models.mjs"
+    "compress:models": "node scripts/compress-vehicle-models.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "three": "^0.170.0"
@@ -20,9 +21,11 @@
     "@eslint/js": "^10.0.1",
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
+    "@playwright/test": "^1.66.1",
     "@types/three": "^0.170.0",
     "draco3dgltf": "^1.5.9",
     "eslint": "^10.17.0",
+    "happy-dom": "^21.0.4",
     "sharp": "^0.35.6",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.79.0",

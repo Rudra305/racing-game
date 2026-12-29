@@ -6,6 +6,12 @@ import { SuspensionSystem } from '../vehicles/SuspensionSystem';
 import { TireSystem } from '../vehicles/TireSystem';
 import { SurfaceSystem, SurfaceType } from './SurfaceSystem';
 
+// Stability control tuning: body slip (radians) allowed before the assist intervenes, how
+// hard it pushes the yaw rate back toward the supportable rate, and how fast it blends in.
+const SLIP_ASSIST_ONSET = 0.10;
+const SLIP_ASSIST_GAIN = 6.0;
+const SLIP_ASSIST_RATE = 8.0;
+
 export interface VehicleTelemetry {
   speedKmH: number;
   rpm: number;
@@ -80,6 +86,9 @@ export class VehiclePhysics {
   public trackHalfWidth: number = 7.0;
   public closestSampleIndex: number = 0;
 
+  // Yaw inertia about the vertical axis, derived from mass and wheelbase
+  private yawInertia: number = 1;
+
   // Pre-allocated scratch objects for zero-allocation performance
   private readonly _forward: THREE.Vector3 = new THREE.Vector3();
   private readonly _right: THREE.Vector3 = new THREE.Vector3();
@@ -115,6 +124,7 @@ export class VehiclePhysics {
     this.suspensionSystem = new SuspensionSystem(config);
     this.tireSystem = new TireSystem(config);
     this.surfaceSystem = new SurfaceSystem();
+    this.yawInertia = config.mass * Math.pow(config.dimensions.wheelBase * 0.5, 2);
   }
 
   public setConfig(config: VehicleConfig): void {
@@ -123,6 +133,7 @@ export class VehiclePhysics {
     this.steeringSystem.setMaxAngle(config.handling.maxSteerAngle);
     this.suspensionSystem.setConfig(config);
     this.tireSystem.setConfig(config);
+    this.yawInertia = config.mass * Math.pow(config.dimensions.wheelBase * 0.5, 2);
   }
 
   public setSpawn(position: THREE.Vector3, heading: number): void {
@@ -306,57 +317,47 @@ export class VehiclePhysics {
       this.acceleration = 0;
     }
 
-    // Lateral grip capability from total vertical load (weight + downforce + transfer)
-    const wheels = this.suspensionSystem.wheels;
-    const totalNormalLoad = wheels[0].normalForce + wheels[1].normalForce + wheels[2].normalForce + wheels[3].normalForce;
-    const maxLatAccel = (totalNormalLoad * 1.18 * surfaceProps.grip) / cfg.mass;
-    const yawSpeed = Math.max(1.0, Math.abs(this.forwardSpeed));
-    // Yaw rate the tires can fully hold at the current speed
-    const gripYawRate = maxLatAccel / yawSpeed;
+    // 8. Lateral Motion & Yaw Dynamics (2-DOF bicycle model driven by tire forces)
+    // Yaw comes from the front/rear lateral force split rather than a kinematic target, so the
+    // car stays neutral while the tires have grip and then understeers or oversteers depending
+    // on which axle runs out of slip capacity first (weight transfer, braking, handbrake).
+    this.yawRate += (tireForces.yawMoment / this.yawInertia) * dt;
+    // Light aerodynamic yaw damping keeps large slides bounded
+    this.yawRate *= Math.exp(-0.35 * dt);
+    this.yawRate = Math.max(-5.0, Math.min(5.0, this.yawRate));
 
-    // 8. Lateral Motion & Yaw Kinematics
-    if (Math.abs(this.forwardSpeed) > 0.08) {
-      const wheelBase = cfg.dimensions.wheelBase;
-      // Kinematic bicycle model base turn rate
-      const kinematicYawRate = (this.forwardSpeed / wheelBase) * Math.sin(steerAngle);
-
-      // Blend kinematic turn with tire drift slip for high speed stability
-      const driftBlend = Math.min(1.0, this.tireSystem.driftAngle / 25.0);
-      let targetYawRate = kinematicYawRate * (1.0 - driftBlend * 0.4) + (this.handbrakeInput ? kinematicYawRate * 1.5 : 0);
-
-      // Tire grip ceiling: a small allowance past the grip-limited yaw rate keeps turn-in crisp,
-      // while the handbrake deliberately unlocks extra rotation to initiate a drift.
-      const gripAllowance = (this.handbrakeInput ? 2.0 : 1.3) + driftBlend * 0.5;
-      const maxYawRate = gripYawRate * gripAllowance;
-      targetYawRate = Math.max(-maxYawRate, Math.min(maxYawRate, targetYawRate));
-
-      this.yawRate += (targetYawRate - this.yawRate) * Math.min(1.0, 22.0 * dt);
-      this.heading += this.yawRate * dt;
-
-      // Wrap heading between [-PI, PI]
-      if (this.heading > Math.PI) this.heading -= Math.PI * 2;
-      if (this.heading < -Math.PI) this.heading += Math.PI * 2;
-    } else {
-      this.yawRate = 0;
+    // Stability control: once body slip passes a modest threshold the car is sliding rather
+    // than cornering, so steer the yaw rate back toward the rate the tires can actually
+    // support (Fy / m·u = how fast the velocity vector turns). Without it, weight transfer
+    // under trail braking lets the lighter rear axle overshoot its slip peak and spin.
+    // Disabled while the handbrake is held so deliberate drifts stay possible; as soon as
+    // the handbrake is released the assist helps the car gather a slide back up.
+    if (!this.handbrakeInput && this.forwardSpeed > 6.0) {
+      const bodySlip = Math.atan2(this.lateralSpeed, this.forwardSpeed);
+      const excessSlip = Math.abs(bodySlip) - SLIP_ASSIST_ONSET;
+      if (excessSlip > 0) {
+        const supportableYawRate = tireForces.lateralForce / (cfg.mass * this.forwardSpeed);
+        const targetYawRate = supportableYawRate + Math.sign(bodySlip) * excessSlip * SLIP_ASSIST_GAIN;
+        const blend = Math.min(1, SLIP_ASSIST_RATE * dt);
+        this.yawRate += (targetYawRate - this.yawRate) * blend;
+      }
     }
 
-    // Lateral tire force
-    const netLatForce = tireForces.lateralForce;
-    const latAccel = netLatForce / cfg.mass;
+    this.heading += this.yawRate * dt;
+    if (this.heading > Math.PI) this.heading -= Math.PI * 2;
+    if (this.heading < -Math.PI) this.heading += Math.PI * 2;
+
+    // Body-frame lateral acceleration = tire force minus the centripetal term that makes the
+    // velocity vector lag behind the rotating chassis (this builds the slip angle).
+    const latAccel = tireForces.lateralForce / cfg.mass - this.yawRate * this.forwardSpeed;
     this.lateralSpeed += latAccel * dt;
-    this.lateralG = (this.yawRate * this.forwardSpeed) / 9.81;
+    this.lateralG = tireForces.lateralForce / (cfg.mass * 9.81);
 
-    // Inertial slide coupling: the velocity vector resists rotating with the body. Any yaw
-    // beyond what the tires can hold turns into outward slip (understeer, or oversteer when
-    // the handbrake unlocks the rear), instead of magically rotating the car's momentum.
-    const excessYaw = Math.max(0, Math.abs(this.yawRate) - gripYawRate);
-    if (excessYaw > 0) {
-      this.lateralSpeed -= Math.sign(this.yawRate) * excessYaw * Math.abs(this.forwardSpeed) * dt;
+    // At a crawl the tires cannot keep sliding sideways: bleed off leftover lateral motion
+    if (Math.abs(this.forwardSpeed) < 0.3 && this.throttleInput === 0 && this.brakeInput === 0) {
+      this.lateralSpeed *= Math.exp(-8.0 * dt);
+      this.yawRate *= Math.exp(-8.0 * dt);
     }
-
-    // Tire scrub damps the slide; a locked rear (handbrake) lets it carry much further
-    const scrubRate = (this.handbrakeInput ? 0.75 : 3.0) * (cfg.handling.baseGrip / 26.0) * surfaceProps.grip;
-    this.lateralSpeed *= Math.exp(-scrubRate * dt);
 
     // 9. Suspension Dynamics & Weight Transfer
     this.suspensionSystem.update(

@@ -186,7 +186,7 @@ export class AIController {
     // Driver skill braking anticipation:
     // Earlier braking anticipation on easier difficulties; threshold braking on Hard/Expert
     if (profile.brakingDistanceMultiplier > 1.0) {
-      const marginDist = Math.min(24.0, Math.abs(physics.forwardSpeed) * 0.45 * (profile.brakingDistanceMultiplier - 1.0));
+      const marginDist = Math.min(48.0, Math.abs(physics.forwardSpeed) * 0.9 * (profile.brakingDistanceMultiplier - 1.0) + 4.0);
       const lookaheadSpeed = sampleSpeedEnvelope(envelope, physics.trackDistance + marginDist, racingLine.totalLength);
       envelopeSpeed = Math.min(envelopeSpeed, lookaheadSpeed);
     }

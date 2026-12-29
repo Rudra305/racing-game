@@ -147,7 +147,9 @@ export class AIRacingLine {
     }
 
     // 5. Reference speed profile for a balanced GT car (per-car profiles are computed in AISpeedProfile).
-    const referenceSpeeds = computeSpeedEnvelope(curvatures, SPORTS_CAR_CONFIG, this.totalLength);
+    const referenceSpeeds = computeSpeedEnvelope(curvatures, SPORTS_CAR_CONFIG, this.totalLength, {
+      gripUsage: 0.9
+    });
 
     // 6. Build the racing line points.
     const tangent = new THREE.Vector3();
