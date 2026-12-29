@@ -20,6 +20,8 @@ export interface CareerStats {
 
 export interface UserAccessibilitySettings {
   reducedMotion: boolean;
+  /** False until the player explicitly toggles the setting; when false the OS preference wins. */
+  reducedMotionExplicit?: boolean;
   masterVolume: number;
   engineVolume: number;
 }

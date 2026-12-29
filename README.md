@@ -2,7 +2,9 @@
 
 A high-performance, production-quality browser-based 3D racing game built from scratch with **Three.js**, **TypeScript**, and **Vite**.
 
-![Apex Racer](phase2_gameplay.png)
+![Apex Racer](docs/screenshots/race_grid_true_scale.png)
+
+> Screenshots live in `docs/screenshots/` so the development captures are never bundled into the deployed site.
 
 ---
 
@@ -27,7 +29,15 @@ A high-performance, production-quality browser-based 3D racing game built from s
   * Acceleration setback, braking push, speed-adaptive FOV ($60^\circ \to 78^\circ$), curb rumble, and ground collision prevention.
 * **Modern Telemetry HUD & Settings Modal**:
   * Digital KM/H speedometer, gear badge, RPM bar with redline, surface indicator, and lap/checkpoint tracking.
-  * In-game settings modal (`ESC` or button) for sensitivity, return speed, assist, and vehicle chassis presets (`Sports`, `Supercar`, `Rally`, `Formula`).
+  * In-game settings modal (`O` or button) for sensitivity, return speed, assist, and vehicle chassis presets (`Sports`, `Supercar`, `Rally`, `Formula`).
+* **Gamepad, Touch & Pause**:
+  * Analogue gamepad support (left stick steering, RT/LT throttle/brake, A handbrake, Start pause) with deadzone and response curve.
+  * On-screen touch controls that appear automatically on touch devices (multi-touch steering, GAS/BRAKE, DRIFT).
+  * Real pause state: `Esc` / gamepad Start or automatically when the tab is hidden or the window loses focus. Simulation, timers, and audio freeze behind a Resume / Restart / Garage / Settings menu.
+* **Accessible UI**:
+  * Modal dialogs use `role="dialog"`, `aria-modal`, labelled headings, a focus trap, and focus return.
+  * Screen-reader live regions announce countdowns, pause/resume, mute, and gamepad connection changes.
+  * `prefers-reduced-motion` is honoured automatically until the player explicitly overrides it in Settings.
 * **Zero-Allocation Architecture**:
   * Pre-allocated scratch vectors and matrices running at a steady **100 FPS** with only **22 draw calls**.
 
@@ -40,11 +50,26 @@ A high-performance, production-quality browser-based 3D racing game built from s
 | **Accelerate** | `W` | `↑` (Up Arrow) |
 | **Brake / Reverse** | `S` | `↓` (Down Arrow) |
 | **Steer Left / Right** | `A` / `D` | `←` / `→` (Arrows) |
-| **Handbrake / Drift** | `Space` | — |
-| **Reset to Checkpoint** | `R` | — |
-| **Open Settings Modal** | `Escape` / `O` | Click `⚙️ SETTINGS` button |
+| **Handbrake / Drift** | `Space` | Gamepad `A` / `RB` |
+| **Reset to Checkpoint** | `R` | Gamepad `X` |
+| **Pause / Resume Menu** | `Escape` | Gamepad `Start` |
+| **Open Settings Modal** | `O` | Click `⚙️ SETTINGS` button, or from the pause menu |
+| **Toggle Mute** | `M` | Click `AUDIO` button, or gamepad `Y` |
+| **Open Garage / Circuit Directory** | `G` / `T` | HUD buttons |
 | **Toggle Performance Telemetry** | `P` / `F1` / `~` | Click `P / F1` badge |
 | **Jump Test (Developer)** | `J` | — |
+
+### 🎮 Gamepad
+
+Connect any standard-mapping controller and press a button to activate it. The left stick steers with a built-in deadzone, `RT`/`LT` give analogue throttle and brake, the D-pad works as a digital fallback, `A` is the handbrake, `X` resets to the last checkpoint, `Y` toggles mute, and `Start` pauses or resumes.
+
+### 📱 Touch
+
+On phones and tablets (or after the first touch on a hybrid device), on-screen controls appear automatically: steering buttons on the left, `DRIFT` / `BRAKE` / `GAS` on the right. Multi-touch is supported so you can steer and accelerate at the same time.
+
+### ⏸️ Pause
+
+The race pauses on `Esc` (or gamepad `Start`), when the browser tab becomes hidden, and when the window loses focus. While paused the simulation, race clock, and engine audio stop, and stale key presses are discarded so the car never jumps back to life with held throttle.
 
 ---
 
@@ -71,6 +96,16 @@ npm run build
 npm run preview
 ```
 
+### Quality Checks
+```bash
+npm run typecheck   # TypeScript, no emit
+npm run lint        # ESLint (flat config, TypeScript rules)
+npm run test        # Vitest unit tests
+npm run build       # Type check + Vite production bundle
+```
+
+Unit tests cover the pure gameplay systems: drivetrain shifting and rev limiting, speed-sensitive steering and presets, surface classification and wet grip blending, race/lap timing, and progression rewards. The same four checks run in GitHub Actions on every push to `main` and on pull requests (`.github/workflows/ci.yml`).
+
 ---
 
 ## 🏛️ Project Structure
@@ -78,15 +113,18 @@ npm run preview
 ```text
 src/
 ├── assets/          # Asset caching and lifecycle management
+├── audio/           # Procedural Web Audio engine, tires, weather, workshop music
 ├── config/          # Central GameConfig and presets
 ├── core/            # Game coordinator, GameState, GameLoop, Time
-├── input/           # InputManager decoupling key states
+├── input/           # Keyboard, gamepad, and touch input merged into analogue driving input
 ├── performance/     # 60fps/100fps performance & telemetry overlay
 ├── physics/         # VehiclePhysics, PhysicsWorld, SurfaceSystem
 ├── rendering/       # Three.js WebGL Renderer, SceneManager, CameraManager
 ├── tracks/          # CatmullRom procedural spline track, barriers, kerbs, checkpoints
-├── ui/              # HUD tachometer cluster, SettingsModal
+├── ui/              # HUD, PauseOverlay, SettingsModal, TrackSelectionModal, ResultsModal, ModalFocus
 └── vehicles/        # Drivetrain, SteeringSystem, SuspensionSystem, TireSystem, Vehicle
+tests/               # Vitest unit tests for pure gameplay systems
+docs/screenshots/    # Development captures (not part of the deployed bundle)
 ```
 
 ---

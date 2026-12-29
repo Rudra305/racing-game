@@ -28,9 +28,31 @@ export class AudioManager {
   private isMuted: boolean = false;
   private isGarageActive: boolean = false;
   private masterVolume: number = 0.85;
+  private static readonly MUTE_STORAGE_KEY = 'racingGame.muted';
 
   constructor() {
+    this.isMuted = this.loadMutedPreference();
     this.setupUserGestureUnlock();
+  }
+
+  private loadMutedPreference(): boolean {
+    try {
+      return window.localStorage.getItem(AudioManager.MUTE_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  private saveMutedPreference(): void {
+    try {
+      window.localStorage.setItem(AudioManager.MUTE_STORAGE_KEY, this.isMuted ? 'true' : 'false');
+    } catch {
+      // Storage may be unavailable (private mode); mute simply won't persist.
+    }
+  }
+
+  public get muted(): boolean {
+    return this.isMuted;
   }
 
   private initAudioContext(): void {
@@ -192,6 +214,7 @@ export class AudioManager {
 
   public toggleMute(): boolean {
     this.isMuted = !this.isMuted;
+    this.saveMutedPreference();
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(
         this.isMuted ? 0 : this.masterVolume,

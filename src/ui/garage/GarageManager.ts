@@ -6,6 +6,7 @@ import { GarageState } from './GarageState';
 import { GarageUI } from './GarageUI';
 import { VehiclePreview } from './VehiclePreview';
 import { ProgressionManager } from '../../progression/ProgressionManager';
+import { ModalFocusTrap } from '../ModalFocus';
 
 export interface GarageManagerCallbacks {
   onStartRace: (def: VehicleDefinition, customization: VehicleCustomization) => void;
@@ -21,9 +22,12 @@ export class GarageManager {
   public isOpen: boolean = false;
 
   private boundKeyDown: (e: KeyboardEvent) => void;
+  private focusTrap = new ModalFocusTrap();
+  private overlayElement: HTMLElement;
 
   constructor(overlayElement: HTMLElement, callbacks: GarageManagerCallbacks) {
     this.callbacks = callbacks;
+    this.overlayElement = overlayElement;
     VehicleRegistry.initialize();
 
     // 1. Load persisted selection & customizations
@@ -81,6 +85,10 @@ export class GarageManager {
     if (this.isOpen) return;
     this.isOpen = true;
 
+    this.overlayElement.setAttribute('role', 'dialog');
+    this.overlayElement.setAttribute('aria-modal', 'true');
+    this.overlayElement.setAttribute('aria-labelledby', 'garage-modal-title');
+
     this.ui.show();
     this.preview.activate();
     
@@ -93,6 +101,7 @@ export class GarageManager {
     this.syncUI();
 
     window.addEventListener('keydown', this.boundKeyDown);
+    this.focusTrap.activate(this.overlayElement, '#btn-close-garage');
   }
 
   public close(): void {
@@ -100,6 +109,7 @@ export class GarageManager {
     this.isOpen = false;
 
     window.removeEventListener('keydown', this.boundKeyDown);
+    this.focusTrap.deactivate();
     this.preview.deactivate();
     this.ui.hide();
     this.callbacks.onClose();
@@ -213,13 +223,24 @@ export class GarageManager {
   private onKeyDown(e: KeyboardEvent): void {
     if (!this.isOpen) return;
 
+    // Escape is handled centrally by Game so it can route to pause/close consistently.
     if (e.key === 'Escape') {
       e.preventDefault();
-      this.close();
+      return;
+    }
+
+    // Ignore garage navigation hotkeys while typing in a form control
+    const target = e.target;
+    if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
       return;
     }
 
     if (e.key === 'Enter') {
+      // Let native activation handle focused buttons/links; only treat Enter
+      // as "start race" when focus is elsewhere in the garage.
+      if (target instanceof HTMLElement && (target.tagName === 'BUTTON' || target.tagName === 'A')) {
+        return;
+      }
       e.preventDefault();
       this.startRace();
       return;

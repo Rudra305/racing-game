@@ -24,17 +24,7 @@ export class VehicleController {
       return;
     }
 
-    const actions = this.inputManager.getActions();
-
-    let throttle = 0;
-    let brake = 0;
-    let steer = 0;
-
-    if (actions.accelerate) throttle += 1.0;
-    if (actions.brake) brake += 1.0;
-    if (actions.steerLeft) steer += 1.0;  // Steer left (A / Left Arrow)
-    if (actions.steerRight) steer -= 1.0; // Steer right (D / Right Arrow)
-
-    this.vehiclePhysics.setInputs(throttle, brake, steer, actions.handbrake);
+    const input = this.inputManager.getDrivingInput();
+    this.vehiclePhysics.setInputs(input.throttle, input.brake, input.steer, input.handbrake);
   }
 }

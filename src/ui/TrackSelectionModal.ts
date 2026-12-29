@@ -2,6 +2,7 @@ import { TrackDefinition } from '../tracks/TrackTypes';
 import { TrackManager } from '../tracks/TrackManager';
 import { ProgressionManager } from '../progression/ProgressionManager';
 import { RaceTimer } from '../game/race/RaceTimer';
+import { ModalFocusTrap } from './ModalFocus';
 
 export interface TrackSelectionCallbacks {
   onSelectTrack: (trackId: string) => void;
@@ -13,7 +14,7 @@ export class TrackSelectionModal {
   private callbacks: TrackSelectionCallbacks;
   private currentTrackId: string = 'alpine-circuit';
   private isOpen: boolean = false;
-  private keydownListener: ((e: KeyboardEvent) => void) | null = null;
+  private focusTrap = new ModalFocusTrap();
 
   constructor(overlay: HTMLElement, callbacks: TrackSelectionCallbacks) {
     this.overlay = overlay;
@@ -23,25 +24,20 @@ export class TrackSelectionModal {
   public open(currentTrackId: string): void {
     this.currentTrackId = currentTrackId;
     this.isOpen = true;
+    this.overlay.setAttribute('role', 'dialog');
+    this.overlay.setAttribute('aria-modal', 'true');
+    this.overlay.setAttribute('aria-labelledby', 'track-modal-title');
     this.render();
     this.overlay.style.display = 'flex';
-
-    this.keydownListener = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        this.close();
-      }
-    };
-    window.addEventListener('keydown', this.keydownListener);
+    this.focusTrap.activate(this.overlay, '#btn-close-track-modal');
   }
 
   public close(): void {
+    if (!this.isOpen) return;
     this.isOpen = false;
+    this.focusTrap.deactivate();
     this.overlay.style.display = 'none';
     this.overlay.innerHTML = '';
-    if (this.keydownListener) {
-      window.removeEventListener('keydown', this.keydownListener);
-      this.keydownListener = null;
-    }
     if (this.callbacks.onClose) {
       this.callbacks.onClose();
     }
@@ -152,7 +148,7 @@ export class TrackSelectionModal {
                 <span style="background: rgba(88, 166, 255, 0.15); color: #58a6ff; font-weight: 800; font-size: 11px; padding: 3px 8px; border-radius: 4px; letter-spacing: 0.12em; text-transform: uppercase;">
                   CAREER CIRCUITS
                 </span>
-                <h2 style="font-size: 20px; font-weight: 800; letter-spacing: -0.01em; margin: 0; color: #ffffff;">
+                <h2 id="track-modal-title" style="font-size: 20px; font-weight: 800; letter-spacing: -0.01em; margin: 0; color: #ffffff;">
                   CIRCUIT DIRECTORY
                 </h2>
                 <button id="btn-debug-unlock-track" style="
@@ -173,7 +169,7 @@ export class TrackSelectionModal {
                 Select a high-fidelity racing circuit with distinct biomes, elevation relief, and tuned racing lines.
               </p>
             </div>
-            <button id="btn-close-track-modal" style="
+            <button id="btn-close-track-modal" type="button" aria-label="Close circuit directory" style="
               background: rgba(255, 255, 255, 0.06);
               border: 1px solid rgba(255, 255, 255, 0.12);
               color: #8b949e;
@@ -351,6 +347,7 @@ export class TrackSelectionModal {
         e.stopPropagation();
         progression.toggleDebugUnlockAll();
         this.render();
+        this.overlay.querySelector<HTMLElement>('#btn-debug-unlock-track')?.focus({ preventScroll: true });
       });
     }
 

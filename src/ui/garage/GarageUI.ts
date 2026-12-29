@@ -38,7 +38,7 @@ export class GarageUI {
         <header class="garage-header">
           <div class="garage-brand">
             <span class="brand-badge">CAREER GARAGE</span>
-            <span class="brand-title">APEX WORKSHOP</span>
+            <span class="brand-title" id="garage-modal-title">APEX WORKSHOP</span>
             <span class="driver-lvl-badge" id="garage-driver-level" style="background: rgba(88, 166, 255, 0.15); border: 1px solid rgba(88, 166, 255, 0.35); color: #79c0ff; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 4px; margin-left: 10px; font-family: monospace;">⭐ LVL 1</span>
             <button id="btn-debug-unlock-garage" style="background: rgba(210,153,34,0.15); border: 1px solid #d29922; color: #f1e05a; font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 4px; cursor: pointer; margin-left: 8px;">
               🔓 UNLOCK ALL (DEV)
@@ -54,7 +54,7 @@ export class GarageUI {
             `).join('')}
           </nav>
 
-          <button id="btn-close-garage" class="btn-close" title="Exit Garage (Esc)">
+          <button id="btn-close-garage" class="btn-close" title="Exit Garage (Esc)" aria-label="Close garage">
             ✕
           </button>
         </header>
