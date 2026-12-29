@@ -13,7 +13,11 @@ export interface RubberBandingConfig {
   strength: number; // 0.0 to 1.0 (default 0)
 }
 
+/** RACE: 3 laps against the AI field. TIME_ATTACK: solo lap chase with a ghost of your best lap. */
+export type RaceMode = 'RACE' | 'TIME_ATTACK';
+
 export interface RaceConfig {
+  mode: RaceMode;
   laps: number;
   aiCount: number;
   countdownDuration: number;
@@ -24,6 +28,7 @@ export interface RaceConfig {
 }
 
 export const DEFAULT_RACE_CONFIG: RaceConfig = {
+  mode: 'RACE',
   laps: 3,
   aiCount: 5, // 5 AI + 1 Player = 6 cars on grid
   countdownDuration: 3.0,

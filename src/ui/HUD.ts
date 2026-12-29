@@ -21,7 +21,14 @@ export class HUD {
   private lapStatusEl: HTMLElement | null;
   private currentTimeEl: HTMLElement | null;
   private bestTimeEl: HTMLElement | null;
+  private deltaEl: HTMLElement | null;
+  private positionLabelEl: HTMLElement | null;
+  private lapLabelEl: HTMLElement | null;
   private announcementEl: HTMLElement | null;
+
+  // Time Attack live delta input (set by Game each frame)
+  private prevDeltaKey: string = '';
+  private prevModeKey: string = '';
 
   // Cache values to avoid layout thrashing
   private prevSpeed: number = -1;
@@ -58,6 +65,9 @@ export class HUD {
     this.lapStatusEl = document.getElementById('hud-lap-status');
     this.currentTimeEl = document.getElementById('hud-current-time');
     this.bestTimeEl = document.getElementById('hud-best-time');
+    this.deltaEl = document.getElementById('hud-delta');
+    this.positionLabelEl = document.getElementById('hud-position-label');
+    this.lapLabelEl = document.getElementById('hud-lap-label');
     this.announcementEl = document.getElementById('announcement-text');
   }
 
@@ -145,6 +155,8 @@ export class HUD {
     this.prevCurrentTimeText = '';
     this.prevBestTimeText = '';
     this.prevAnnouncementText = '';
+    this.prevDeltaKey = '';
+    this.prevModeKey = '';
     this.textUpdateTimer = this.textUpdateInterval;
   }
 
@@ -153,7 +165,13 @@ export class HUD {
    * High-frequency gauges (speed, rpm, drift) update per frame.
    * Lower-frequency text (position, lap, times) throttled to ~12.5 Hz.
    */
-  public update(dt: number, raceManager: RaceManager, vehiclePhysics: VehiclePhysics, totalCheckpoints: number): void {
+  public update(
+    dt: number,
+    raceManager: RaceManager,
+    vehiclePhysics: VehiclePhysics,
+    totalCheckpoints: number,
+    timeAttack?: { delta: number | null; referenceBest: number }
+  ): void {
     const telem: VehicleTelemetry = vehiclePhysics.telemetry;
 
     // 1. Digital Speedometer (Per Frame)
@@ -230,34 +248,76 @@ export class HUD {
     this.textUpdateTimer += dt;
     if (this.textUpdateTimer >= this.textUpdateInterval) {
       this.textUpdateTimer = 0;
-      this.updateThrottledText(raceManager, totalCheckpoints);
+      this.updateThrottledText(raceManager, totalCheckpoints, timeAttack);
     }
   }
 
-  private updateThrottledText(raceManager: RaceManager, totalCheckpoints: number): void {
+  private updateThrottledText(
+    raceManager: RaceManager,
+    totalCheckpoints: number,
+    timeAttack?: { delta: number | null; referenceBest: number }
+  ): void {
+    const isTimeAttack = raceManager.config.mode === 'TIME_ATTACK';
+
+    // Swap the top-left panel between race position and Time Attack mode
+    const modeKey = isTimeAttack ? 'TA' : 'RACE';
+    if (modeKey !== this.prevModeKey) {
+      this.prevModeKey = modeKey;
+      if (this.positionLabelEl) this.positionLabelEl.textContent = isTimeAttack ? 'Mode' : 'Position';
+      if (this.lapLabelEl) this.lapLabelEl.textContent = 'Lap';
+      this.prevPosText = '';
+      this.prevPosStatusText = '';
+      this.prevDeltaKey = '';
+    }
+
     const totalParticipants = raceManager.positionManager.standings.length || 1;
     const playerStanding = raceManager.positionManager.getParticipant('player');
     const playerPos = playerStanding ? playerStanding.position : 1;
 
-    // Position Display
-    const posText = `P${playerPos} <span style="font-size: 16px; color: #8b949e;">/ ${totalParticipants}</span>`;
+    // Position (or Time Attack mode) Display
+    let posText: string;
+    let statusText: string;
+    if (isTimeAttack) {
+      posText = '<span style="font-size: 18px; letter-spacing: 0.04em;">TIME ATTACK</span>';
+      const refBest = timeAttack?.referenceBest ?? 0;
+      statusText = refBest > 0 ? `TARGET ${RaceTimer.formatTime(refBest)}` : 'SET A BASELINE LAP';
+    } else {
+      posText = `P${playerPos} <span style="font-size: 16px; color: #8b949e;">/ ${totalParticipants}</span>`;
+      statusText = 'LEADER';
+      if (playerPos > 1) {
+        const leader = raceManager.positionManager.standings[0];
+        if (leader && playerStanding) {
+          const distDiff = Math.max(0, leader.totalProgress - playerStanding.totalProgress);
+          statusText = `-${distDiff.toFixed(0)}m`;
+        }
+      }
+    }
     if (posText !== this.prevPosText && this.positionEl) {
       this.positionEl.innerHTML = posText;
       this.prevPosText = posText;
     }
-
-    // Position Status (LEADER or Gap)
-    let statusText = 'LEADER';
-    if (playerPos > 1) {
-      const leader = raceManager.positionManager.standings[0];
-      if (leader && playerStanding) {
-        const distDiff = Math.max(0, leader.totalProgress - playerStanding.totalProgress);
-        statusText = `-${distDiff.toFixed(0)}m`;
-      }
-    }
     if (statusText !== this.prevPosStatusText && this.posStatusEl) {
       this.posStatusEl.textContent = statusText;
       this.prevPosStatusText = statusText;
+    }
+
+    // Live delta to the ghost lap (green = faster, red = slower)
+    if (this.deltaEl) {
+      let deltaText = '';
+      let deltaColor = '#c9d1d9';
+      const delta = isTimeAttack ? (timeAttack?.delta ?? null) : null;
+      if (delta !== null) {
+        const absText = Math.abs(delta).toFixed(3);
+        deltaText = delta < -0.0005 ? `−${absText}` : `+${absText}`;
+        deltaColor = delta < -0.0005 ? '#3fb950' : delta > 0.0005 ? '#f85149' : '#c9d1d9';
+      }
+      const deltaKey = `${deltaText}|${deltaColor}`;
+      if (deltaKey !== this.prevDeltaKey) {
+        this.prevDeltaKey = deltaKey;
+        this.deltaEl.textContent = deltaText;
+        this.deltaEl.style.color = deltaColor;
+        this.deltaEl.style.display = deltaText ? 'block' : 'none';
+      }
     }
 
     // Lap Display

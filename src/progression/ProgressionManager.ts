@@ -192,6 +192,29 @@ export class ProgressionManager {
     return this.data.personalBests[id] || null;
   }
 
+  /**
+   * Records a faster solo lap (Time Attack) without touching race rewards or career completion.
+   * Returns true when the lap time improved the stored personal best.
+   */
+  public recordPersonalBestLap(trackId: string, bestLapTime: number): boolean {
+    if (!(bestLapTime > 0) || !isFinite(bestLapTime)) return false;
+    const id = canonicalTrackId(trackId);
+    const existing = this.data.personalBests[id];
+    if (existing && existing.bestLap > 0 && existing.bestLap <= bestLapTime) {
+      return false;
+    }
+    const today = new Date().toISOString().split('T')[0];
+    if (existing) {
+      existing.bestLap = bestLapTime;
+      existing.date = today;
+    } else {
+      this.data.personalBests[id] = { bestLap: bestLapTime, bestTotalTime: 0, date: today };
+    }
+    this.saveData();
+    this.notify();
+    return true;
+  }
+
   public toggleDebugUnlockAll(): boolean {
     this.data.debugUnlockAll = !this.data.debugUnlockAll;
     this.saveData();

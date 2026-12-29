@@ -16,6 +16,7 @@ export interface InputActions {
   toggleRacingLineRequested: boolean;
   jumpRequested: boolean;
   pauseRequested: boolean;
+  cameraCycleRequested: boolean;
 }
 
 export interface DrivingInput {
@@ -51,10 +52,18 @@ export class InputManager {
     toggleAudioRequested: false,
     toggleRacingLineRequested: false,
     jumpRequested: false,
-    pauseRequested: false
+    pauseRequested: false,
+    cameraCycleRequested: false
   };
 
   private drivingInput: DrivingInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+
+  // Camera key (C / gamepad LB): a tap cycles the camera, holding it looks back.
+  private static readonly CAMERA_HOLD_MS = 220;
+  private cameraKeyDownTime: number | null = null;
+  private cameraHoldActive: boolean = false;
+  private gamepadCameraDownTime: number | null = null;
+  private gamepadLookBack: boolean = false;
 
   // Gamepad state
   private activeGamepadIndex: number | null = null;
@@ -125,7 +134,17 @@ export class InputManager {
     this.gamepadThrottle = 0;
     this.gamepadBrake = 0;
     this.gamepadHandbrake = false;
+    this.cameraKeyDownTime = null;
+    this.cameraHoldActive = false;
+    this.gamepadCameraDownTime = null;
+    this.gamepadLookBack = false;
     this.update();
+  }
+
+  private nowMs(): number {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
   }
 
   private onBlur(): void {
@@ -149,6 +168,7 @@ export class InputManager {
     this.actions.toggleRacingLineRequested = false;
     this.actions.jumpRequested = false;
     this.actions.pauseRequested = false;
+    this.actions.cameraCycleRequested = false;
   }
 
   private isEditableTarget(target: EventTarget | null): boolean {
@@ -197,8 +217,15 @@ export class InputManager {
         event.preventDefault();
         this.actions.togglePerfRequested = true;
       }
-      // Collision visualization toggle: C or F2
-      if (code === 'KeyC' || key === 'c' || code === 'F2' || key === 'f2') {
+      // Camera key: tap C cycles camera modes, holding C looks back (handled in update/onKeyUp)
+      if (code === 'KeyC' || key === 'c') {
+        if (this.cameraKeyDownTime === null) {
+          this.cameraKeyDownTime = this.nowMs();
+          this.cameraHoldActive = false;
+        }
+      }
+      // Collision visualization toggle: F2
+      if (code === 'F2' || key === 'f2') {
         event.preventDefault();
         this.actions.toggleCollisionsRequested = true;
       }
@@ -251,6 +278,16 @@ export class InputManager {
 
     this.keyState.set(code, false);
     if (key) this.keyState.set(key, false);
+
+    if (code === 'KeyC' || key === 'c') {
+      if (this.cameraKeyDownTime !== null) {
+        if (!this.cameraHoldActive) {
+          this.actions.cameraCycleRequested = true;
+        }
+        this.cameraKeyDownTime = null;
+        this.cameraHoldActive = false;
+      }
+    }
 
     this.update();
   }
@@ -349,6 +386,22 @@ export class InputManager {
     this.gamepadThrottle = throttle;
     this.gamepadBrake = brake;
     this.gamepadHandbrake = handbrakePressed;
+
+    // Left bumper: tap to cycle the camera, hold to look back
+    const cameraPressed = this.isGamepadButtonPressed(pad.buttons, 4);
+    if (cameraPressed) {
+      if (this.gamepadCameraDownTime === null) {
+        this.gamepadCameraDownTime = this.nowMs();
+      } else if (!this.gamepadLookBack && this.nowMs() - this.gamepadCameraDownTime >= InputManager.CAMERA_HOLD_MS) {
+        this.gamepadLookBack = true;
+      }
+    } else if (this.gamepadCameraDownTime !== null) {
+      if (!this.gamepadLookBack) {
+        this.actions.cameraCycleRequested = true;
+      }
+      this.gamepadCameraDownTime = null;
+      this.gamepadLookBack = false;
+    }
   }
 
   private bindTouchControls(): void {
@@ -407,6 +460,11 @@ export class InputManager {
   public update(): void {
     // 1. Re-poll connected gamepads every fixed step so analogue values stay fresh
     this.pollGamepad();
+
+    // A held camera key switches from "tap" (cycle on release) to "look back"
+    if (this.cameraKeyDownTime !== null && !this.cameraHoldActive && this.nowMs() - this.cameraKeyDownTime >= InputManager.CAMERA_HOLD_MS) {
+      this.cameraHoldActive = true;
+    }
 
     // 2. Keyboard digital states
     const keyAccelerate = !!(
@@ -546,6 +604,17 @@ export class InputManager {
     const res = this.actions.pauseRequested;
     this.actions.pauseRequested = false;
     return res;
+  }
+
+  public consumeCameraCycle(): boolean {
+    const res = this.actions.cameraCycleRequested;
+    this.actions.cameraCycleRequested = false;
+    return res;
+  }
+
+  /** True while the camera key / bumper is being held for a look-back view. */
+  public get isLookBackHeld(): boolean {
+    return this.cameraHoldActive || this.gamepadLookBack;
   }
 
   public get connectedGamepadId(): string {
