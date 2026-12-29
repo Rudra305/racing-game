@@ -13,6 +13,7 @@ export class GameLoop {
   private animationFrameId: number = 0;
   private readonly fixedStep: number;
   private readonly maxSubSteps: number;
+  private readonly boundTick: () => void;
 
   constructor(
     time: Time,
@@ -24,13 +25,14 @@ export class GameLoop {
     this.onRenderUpdate = onRenderUpdate;
     this.fixedStep = GAME_CONFIG.physics.fixedStep;
     this.maxSubSteps = GAME_CONFIG.physics.maxSubSteps;
+    this.boundTick = () => this.tick();
   }
 
   public start(): void {
     if (this.isRunning) return;
     this.isRunning = true;
     this.time.init();
-    this.animationFrameId = requestAnimationFrame(this.tick.bind(this));
+    this.animationFrameId = requestAnimationFrame(this.boundTick);
   }
 
   public stop(): void {
@@ -61,6 +63,6 @@ export class GameLoop {
     // Render update at display refresh rate with interpolation alpha
     this.onRenderUpdate(dt, alpha);
 
-    this.animationFrameId = requestAnimationFrame(this.tick.bind(this));
+    this.animationFrameId = requestAnimationFrame(this.boundTick);
   }
 }

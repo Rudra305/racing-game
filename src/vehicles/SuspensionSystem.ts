@@ -102,16 +102,19 @@ export class SuspensionSystem {
     // deltaF_lat = (m * lateralG * g * h_cog) / (2 * trackWidth)
     const deltaF_lat = (totalMass * (lateralG * g) * cogHeight) / (2 * trackWidth);
 
-    // Dynamic wheel loads:
-    // FL (0): front, left  (-long, -lat)
-    // FR (1): front, right (-long, +lat)
-    // RL (2): rear, left   (+long, -lat)
-    // RR (3): rear, right  (+long, +lat)
+    // Dynamic wheel loads, conserving total vertical load:
+    // longitudinal transfer shifts load between axles, lateral transfer shifts load
+    // left/right within each axle, and a wheel cannot carry negative load (inside lift).
+    const totalLoad = baseWheelLoad * 4;
+    const frontTotal = Math.max(0, Math.min(totalLoad, baseWheelLoad * 2 - deltaF_long));
+    const rearTotal = totalLoad - frontTotal;
+    const latFront = Math.max(-frontTotal * 0.5, Math.min(frontTotal * 0.5, deltaF_lat));
+    const latRear = Math.max(-rearTotal * 0.5, Math.min(rearTotal * 0.5, deltaF_lat));
     const loads = [
-      Math.max(100, baseWheelLoad - deltaF_long - deltaF_lat),
-      Math.max(100, baseWheelLoad - deltaF_long + deltaF_lat),
-      Math.max(100, baseWheelLoad + deltaF_long - deltaF_lat),
-      Math.max(100, baseWheelLoad + deltaF_long + deltaF_lat)
+      Math.max(50, frontTotal * 0.5 - latFront), // FL
+      Math.max(50, frontTotal * 0.5 + latFront), // FR
+      Math.max(50, rearTotal * 0.5 - latRear),   // RL
+      Math.max(50, rearTotal * 0.5 + latRear)    // RR
     ];
 
     // 2. Curb Vibration Rumble (Subtle, realistic road feedback)

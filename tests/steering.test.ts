@@ -43,6 +43,17 @@ describe('SteeringSystem', () => {
     expect(highSpeed.telemetry.speedMultiplier).toBeLessThan(1);
   });
 
+  it('reaches meaningful lock quickly (responsive keyboard turn-in)', () => {
+    const steering = new SteeringSystem(0.52);
+    const at100 = holdInput(steering, 1, 100, 0.1);
+    // Within 100 ms the rack should already be moving strongly toward the target
+    expect(Math.abs(at100)).toBeGreaterThan(0.12);
+    const at250 = holdInput(steering, 1, 100, 0.15);
+    expect(Math.abs(at250)).toBeGreaterThan(0.2);
+    // Still progressive: full input does not reach the mechanical lock at speed
+    expect(Math.abs(at250)).toBeLessThan(steering.maxSteeringAngle);
+  });
+
   it('centres itself after the input is released', () => {
     const steering = new SteeringSystem();
     holdInput(steering, 1, 40, 0.6);

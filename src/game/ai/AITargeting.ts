@@ -56,8 +56,8 @@ export class AITargeting {
     }
 
     this._targetResult.position.copy(this._scratchTarget);
-    this._targetResult.tangent = targetPoint.tangent;
-    this._targetResult.normal = targetPoint.normal;
+    this._targetResult.tangent.copy(targetPoint.tangent);
+    this._targetResult.normal.copy(targetPoint.normal);
     this._targetResult.lookAheadDistance = lookAheadDistance;
     this._targetResult.targetSpeed = targetPoint.targetSpeed;
     return this._targetResult;

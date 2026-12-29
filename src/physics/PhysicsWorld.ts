@@ -1,24 +1,44 @@
 import * as THREE from 'three';
 import { VehiclePhysics } from './VehiclePhysics';
 import { Track } from '../tracks/Track';
+import { resolveVehiclePair } from './CollisionResolver';
 
-export type ImpactCallback = (penetration: number) => void;
+/** Receives normalized impact severity in [0..1] for camera shake and audio feedback. */
+export type ImpactCallback = (severity: number) => void;
+
+const MIN_IMPACT_SPEED = 1.2;   // m/s normal closing speed below which contacts are silent scrapes
+const IMPACT_FULL_SPEED = 16.0; // m/s mapped to severity 1.0
+const IMPACT_COOLDOWN = 0.25;   // seconds between reported impacts (prevents scrape spam)
+
+function collisionHalfWidth(vehicle: VehiclePhysics): number {
+  return Math.max(0.85, (vehicle.config.dimensions?.width ?? 1.9) * 0.5);
+}
 
 export class PhysicsWorld {
   private track: Track;
   private vehiclePhysics: VehiclePhysics;
   private aiVehicles: VehiclePhysics[] = [];
   private onImpact?: ImpactCallback;
+  private onAIContact?: ImpactCallback;
   private isCollisionDebugEnabled: boolean = false;
   private collisionDebugMesh: THREE.Mesh | null = null;
+  private playerImpactCooldown: number = 0;
+  private aiContactCooldown: number = 0;
+  private lastBarrierCollided: boolean = false;
 
   // Pre-allocated scratch objects for zero-allocation performance
   private _allCars: VehiclePhysics[] = [];
 
-  constructor(track: Track, vehiclePhysics: VehiclePhysics, onImpact?: ImpactCallback) {
+  constructor(
+    track: Track,
+    vehiclePhysics: VehiclePhysics,
+    onImpact?: ImpactCallback,
+    onAIContact?: ImpactCallback
+  ) {
     this.track = track;
     this.vehiclePhysics = vehiclePhysics;
     this.onImpact = onImpact;
+    this.onAIContact = onAIContact;
   }
 
   public setTrack(track: Track): void {
@@ -37,132 +57,116 @@ export class PhysicsWorld {
     this.aiVehicles = [];
   }
 
-  public step(dt: number): void {
-    // 1. Step Player Vehicle Ground Metrics & Boundary Check
-    const playerGround = this.track.queryGroundElevation(
-      this.vehiclePhysics.position,
+  private queryAndSetGround(vehicle: VehiclePhysics): void {
+    const ground = this.track.queryGroundElevation(
+      vehicle.position,
       false,
-      this.vehiclePhysics.closestSampleIndex
+      vehicle.closestSampleIndex
     );
-    if (playerGround.closestSampleIndex !== undefined) {
-      this.vehiclePhysics.closestSampleIndex = playerGround.closestSampleIndex;
+    if (ground.closestSampleIndex !== undefined) {
+      vehicle.closestSampleIndex = ground.closestSampleIndex;
     }
-    this.vehiclePhysics.setGroundMetrics(
-      playerGround.height,
-      playerGround.bankAngle,
-      playerGround.pitchAngle,
-      playerGround.surface,
-      !playerGround.isRoad,
-      playerGround.distance
+    vehicle.setGroundMetrics(
+      ground.height,
+      ground.bankAngle,
+      ground.pitchAngle,
+      ground.surface,
+      !ground.isRoad,
+      ground.distance
     );
-    this.vehiclePhysics.setTrackMetrics(
-      playerGround.lateralDistance !== undefined ? playerGround.lateralDistance : this.track.lastLateralDistance,
-      playerGround.halfRoadWidth !== undefined ? playerGround.halfRoadWidth : this.track.halfRoadWidth
+    vehicle.setTrackMetrics(
+      ground.lateralDistance !== undefined ? ground.lateralDistance : this.track.lastLateralDistance,
+      ground.halfRoadWidth !== undefined ? ground.halfRoadWidth : this.track.halfRoadWidth
     );
+  }
 
-    // Advance player physics
+  /** Applies barrier collision response and returns the raw impact speed (m/s). */
+  private resolveBarrier(vehicle: VehiclePhysics): number {
+    const barrier = this.track.checkBoundaryCollision(
+      vehicle.position,
+      collisionHalfWidth(vehicle),
+      vehicle.closestSampleIndex
+    );
+    this.lastBarrierCollided = barrier.collided;
+    if (!barrier.collided) return 0;
+    return vehicle.applyCollisionImpulse(barrier.normal, barrier.penetration);
+  }
+
+  public step(dt: number): void {
+    if (this.playerImpactCooldown > 0) {
+      this.playerImpactCooldown -= dt;
+    }
+    if (this.aiContactCooldown > 0) {
+      this.aiContactCooldown -= dt;
+    }
+    let playerImpactSpeed = 0;
+    let aiContactSpeed = 0;
+    let playerCollidedWithBarrier = false;
+
+    // 1. Step Player Vehicle Ground Metrics, Physics & Barrier Collision
+    this.queryAndSetGround(this.vehiclePhysics);
     this.vehiclePhysics.step(dt);
+    const playerBarrierSpeed = this.resolveBarrier(this.vehiclePhysics);
+    playerCollidedWithBarrier = this.lastBarrierCollided;
+    playerImpactSpeed = Math.max(playerImpactSpeed, playerBarrierSpeed);
 
-    // Player barrier collision
-    const playerBarrier = this.track.checkBoundaryCollision(this.vehiclePhysics.position, 1.0);
-    if (playerBarrier.collided) {
-      this.vehiclePhysics.applyCollisionImpulse(playerBarrier.normal, playerBarrier.penetration);
-      if (this.onImpact) {
-        this.onImpact(playerBarrier.penetration);
-      }
-    }
-
-    // 2. Step AI Opponents Ground Metrics & Physics
+    // 2. Step AI Opponents Ground Metrics, Physics & Barrier Collision
     for (const ai of this.aiVehicles) {
-      const aiGround = this.track.queryGroundElevation(
-        ai.position,
-        false,
-        ai.closestSampleIndex
-      );
-      if (aiGround.closestSampleIndex !== undefined) {
-        ai.closestSampleIndex = aiGround.closestSampleIndex;
-      }
-      ai.setGroundMetrics(
-        aiGround.height,
-        aiGround.bankAngle,
-        aiGround.pitchAngle,
-        aiGround.surface,
-        !aiGround.isRoad,
-        aiGround.distance
-      );
-      ai.setTrackMetrics(
-        aiGround.lateralDistance !== undefined ? aiGround.lateralDistance : this.track.lastLateralDistance,
-        aiGround.halfRoadWidth !== undefined ? aiGround.halfRoadWidth : this.track.halfRoadWidth
-      );
-
-      // Advance AI internal physics (same simulation as player)
+      this.queryAndSetGround(ai);
       ai.step(dt);
-
-      // AI barrier collision
-      const aiBarrier = this.track.checkBoundaryCollision(ai.position, 1.0);
-      if (aiBarrier.collided) {
-        ai.applyCollisionImpulse(aiBarrier.normal, aiBarrier.penetration);
-      }
+      this.resolveBarrier(ai);
     }
 
-    // 3. Inter-Vehicle 2D Horizontal Collision Detection & Resolution
+    // 3. Inter-Vehicle Collision Resolution (oriented two-circle bodies)
     this._allCars.length = 0;
     this._allCars.push(this.vehiclePhysics);
     for (let k = 0; k < this.aiVehicles.length; k++) {
       this._allCars.push(this.aiVehicles[k]);
     }
     const n = this._allCars.length;
+    let hadVehicleContact = false;
     for (let i = 0; i < n; i++) {
-      const carA = this._allCars[i];
-      const posA = carA.position;
-      const radiusA = Math.max(1.15, (carA.config.dimensions?.length ?? 4.4) * 0.30);
-
       for (let j = i + 1; j < n; j++) {
-        const carB = this._allCars[j];
-        const posB = carB.position;
-        const radiusB = Math.max(1.15, (carB.config.dimensions?.length ?? 4.4) * 0.30);
-        const minDist = radiusA + radiusB;
-        const minDistSq = minDist * minDist;
-
-        const dx = posB.x - posA.x;
-        const dz = posB.z - posA.z;
-        const distSq = dx * dx + dz * dz;
-
-        if (distSq < minDistSq && distSq > 0.0001) {
-          const dist = Math.sqrt(distSq);
-          const penetration = minDist - dist;
-
-          // Normal pointing from A to B
-          const nx = dx / dist;
-          const nz = dz / dist;
-
-          // Positional separation push (each car pushed half penetration away smoothly)
-          const halfPen = penetration * 0.5;
-          posA.x -= nx * halfPen;
-          posA.z -= nz * halfPen;
-          posB.x += nx * halfPen;
-          posB.z += nz * halfPen;
-
-          // Realistic velocity transfer without secondary position teleportation
-          const relSpeed = Math.abs(carA.forwardSpeed - carB.forwardSpeed);
-          if (relSpeed > 4.0) {
-            carA.forwardSpeed *= 0.88;
-            carB.forwardSpeed *= 0.88;
-          }
-          carA.lateralSpeed *= 0.82;
-          carB.lateralSpeed *= 0.82;
-
-          // Camera shake if player is involved
-          if (i === 0 && this.onImpact) {
-            this.onImpact(Math.min(0.6, penetration * 0.5));
+        const severity = resolveVehiclePair(this._allCars[i], this._allCars[j]);
+        if (severity > 0) {
+          hadVehicleContact = true;
+          if (i === 0) {
+            playerImpactSpeed = Math.max(playerImpactSpeed, severity);
+          } else {
+            aiContactSpeed = Math.max(aiContactSpeed, severity);
           }
         }
       }
     }
 
+    // 4. Vehicle-to-vehicle separation can push a car into a barrier: resolve that too.
+    if (hadVehicleContact) {
+      for (let i = 0; i < n; i++) {
+        const car = this._allCars[i];
+        const speed = this.resolveBarrier(car);
+        if (i === 0) {
+          playerImpactSpeed = Math.max(playerImpactSpeed, speed);
+        }
+      }
+    }
+
+    // 5. Report normalized impact once per contact event (debounced so scrapes don't spam)
+    if (playerImpactSpeed >= MIN_IMPACT_SPEED && this.playerImpactCooldown <= 0 && this.onImpact) {
+      this.playerImpactCooldown = IMPACT_COOLDOWN;
+      const normalized = Math.max(0.08, Math.min(1.0, playerImpactSpeed / IMPACT_FULL_SPEED));
+      this.onImpact(normalized);
+    }
+
+    // AI-vs-AI contact: softer, longer-debounced impact cue so midfield fights are audible
+    if (aiContactSpeed >= MIN_IMPACT_SPEED && this.aiContactCooldown <= 0 && this.onAIContact) {
+      this.aiContactCooldown = IMPACT_COOLDOWN * 2;
+      const normalized = Math.max(0.06, Math.min(0.5, (aiContactSpeed / IMPACT_FULL_SPEED) * 0.6));
+      this.onAIContact(normalized);
+    }
+
     // Collision debug mesh
     if (this.collisionDebugMesh) {
-      if (playerBarrier.collided) {
+      if (playerCollidedWithBarrier) {
         this.collisionDebugMesh.position.copy(this.vehiclePhysics.position);
         this.collisionDebugMesh.visible = true;
       } else {

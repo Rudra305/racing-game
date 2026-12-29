@@ -3,13 +3,28 @@ import * as THREE from 'three';
 export class RoadTextureGenerator {
   private static asphaltTexture: THREE.CanvasTexture | null = null;
   private static finishLineTexture: THREE.CanvasTexture | null = null;
+  private static fallbackTexture: THREE.DataTexture | null = null;
+
+  private static getFallbackTexture(): THREE.DataTexture {
+    if (!this.fallbackTexture) {
+      const data = new Uint8Array([30, 35, 42, 255]);
+      this.fallbackTexture = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+      this.fallbackTexture.needsUpdate = true;
+    }
+    return this.fallbackTexture;
+  }
 
   /**
    * Generates a high-performance procedural asphalt road texture with
    * fine gravel aggregate, painted centerline dashes, and solid edge lines.
    */
-  public static getAsphaltTexture(): THREE.CanvasTexture {
+  public static getAsphaltTexture(): THREE.Texture {
     if (this.asphaltTexture) return this.asphaltTexture;
+
+    // Headless environments (unit tests, workers) have no canvas: use a flat dark swatch.
+    if (typeof document === 'undefined') {
+      return this.getFallbackTexture();
+    }
 
     const canvas = document.createElement('canvas');
     canvas.width = 512;

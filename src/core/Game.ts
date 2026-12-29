@@ -8,6 +8,7 @@ import { InputManager } from '../input/InputManager';
 import { Track } from '../tracks/Track';
 import { TrackManager } from '../tracks/TrackManager';
 import { TrackDebugRenderer } from '../debug/TrackDebugRenderer';
+import { RacingLineVisual } from '../rendering/RacingLineVisual';
 import { Vehicle } from '../vehicles/Vehicle';
 import { VehicleController } from '../vehicles/VehicleController';
 import { VehiclePhysics } from '../physics/VehiclePhysics';
@@ -22,7 +23,7 @@ import { RaceManager } from '../game/race/RaceManager';
 import { RaceState } from '../game/race/RaceState';
 import { RaceEventType } from '../game/race/RaceEvents';
 import { AISystem } from '../game/ai/AISystem';
-import { AIDifficultyLevel, DEFAULT_RACE_CONFIG } from '../game/race/RaceConfig';
+import { AIDifficultyLevel, AIDifficultyPreference, DEFAULT_RACE_CONFIG } from '../game/race/RaceConfig';
 import { GarageManager } from '../ui/garage/GarageManager';
 import { VehicleDefinition } from '../vehicles/VehicleDefinition';
 import { VehicleCustomization } from '../vehicles/VehicleCustomization';
@@ -40,6 +41,7 @@ import { ReplayRecorder } from '../replay/ReplayRecorder';
 import { ReplayPlayer } from '../replay/ReplayPlayer';
 import { ReplayUI } from '../replay/ReplayUI';
 import { ProgressionManager } from '../progression/ProgressionManager';
+import { getCareerCircuit } from '../progression/CareerLadder';
 
 export class Game {
   // Systems
@@ -57,6 +59,8 @@ export class Game {
   private trackManager!: TrackManager;
   private track!: Track;
   private trackDebugRenderer!: TrackDebugRenderer;
+  private racingLineVisual: RacingLineVisual | null = null;
+  private showRacingLine: boolean = true;
   private environmentManager!: EnvironmentManager;
   private vehicle!: Vehicle;
   private vehiclePhysics!: VehiclePhysics;
@@ -82,6 +86,11 @@ export class Game {
   private loadingOverlayEl: HTMLElement | null = null;
   private wallCollisionsThisRace: number = 0;
   private reducedMotionMediaQuery: MediaQueryList | null = null;
+  private difficultyPreference: AIDifficultyPreference = 'AUTO';
+  private trackSelectorReturnToGarage: boolean = false;
+  // Reused per-step buffers so the physics/render hot paths do not allocate
+  private readonly replayAiPhysics: VehiclePhysics[] = [];
+  private readonly activeVehicles: VehiclePhysics[] = [];
 
   private boundResize: () => void;
   private boundVisibilityChange: () => void;
@@ -206,23 +215,27 @@ export class Game {
     this.vehicleController = new VehicleController(this.inputManager, this.vehiclePhysics);
 
     // 5. Physics World with Camera Impact Callback & Audio Feedback
-    this.physicsWorld = new PhysicsWorld(this.track, this.vehiclePhysics, (penetration: number) => {
-      this.cameraManager.addShake(Math.min(0.8, penetration * 0.9));
-      this.audioManager.triggerImpact(penetration);
-      this.wallCollisionsThisRace++;
-    });
+    this.physicsWorld = new PhysicsWorld(
+      this.track,
+      this.vehiclePhysics,
+      (severity: number) => {
+        this.cameraManager.addShake(Math.min(0.85, severity * 0.75));
+        this.audioManager.triggerImpact(severity);
+        this.wallCollisionsThisRace++;
+      },
+      (severity: number) => {
+        this.audioManager.triggerImpact(severity);
+      }
+    );
 
     // 6. Camera Initial Alignment
     this.cameraManager.resetToVehicle(this.vehiclePhysics.position, this.vehiclePhysics.heading);
 
     // 7. Race System & AI Opponents (Phase 5 & 7)
-    let initialDifficulty = AIDifficultyLevel.NORMAL;
+    this.difficultyPreference = this.loadDifficultyPreference();
+    const initialDifficulty = this.getEffectiveDifficulty(this.track.definition.id);
     let initialAICount = DEFAULT_RACE_CONFIG.aiCount;
     try {
-      const savedDiff = localStorage.getItem('racingGame.aiDifficulty') as AIDifficultyLevel;
-      if (savedDiff && Object.values(AIDifficultyLevel).includes(savedDiff)) {
-        initialDifficulty = savedDiff;
-      }
       const savedCount = localStorage.getItem('racingGame.aiCount');
       if (savedCount) {
         const parsedCount = parseInt(savedCount, 10);
@@ -268,7 +281,13 @@ export class Game {
       });
     });
 
-    this.aiSystem = new AISystem(this.track, initialAICount, initialDifficulty, GAME_CONFIG.race.totalLaps);
+    this.aiSystem = new AISystem(
+      this.track,
+      initialAICount,
+      initialDifficulty,
+      GAME_CONFIG.race.totalLaps,
+      getCareerCircuit(this.track.definition.id)?.aiVehicles
+    );
     this.aiSystem.spawnOnGrid(this.track.startGrid);
     this.aiSystem.registerWithPositionManager(this.raceManager.positionManager);
 
@@ -278,6 +297,15 @@ export class Game {
       this.physicsWorld.addAIVehicle(opp.physics);
     }
     this.aiSystem.syncVisuals();
+
+    // On-road optimal path overlay (toggle with L, shown by default, persisted)
+    try {
+      const savedLine = localStorage.getItem('racingGame.racingLine');
+      if (savedLine !== null) this.showRacingLine = savedLine !== '0';
+    } catch {
+      // Storage unavailable: keep default
+    }
+    this.rebuildRacingLineVisual();
 
     // 8. UI, Settings & Telemetry
     this.hud = new HUD();
@@ -300,9 +328,9 @@ export class Game {
       onQualityChanged: (level) => {
         this.qualityManager.setQualityLevel(level);
       },
-      onAIDifficultyChanged: (difficulty) => {
-        this.raceManager.config.difficulty = difficulty;
-        this.aiSystem.setDifficulty(difficulty);
+      onAIDifficultyChanged: (preference) => {
+        this.difficultyPreference = preference;
+        this.applyAIDifficulty();
       },
       onAICountChanged: (count) => {
         this.changeAICount(count);
@@ -325,7 +353,7 @@ export class Game {
         this.handleModalClosed();
       }
     });
-    this.settingsModal.setAIDifficulty(initialDifficulty);
+    this.settingsModal.setAIDifficulty(this.difficultyPreference);
     this.settingsModal.setAICount(initialAICount);
     this.settingsModal.setWeather(isWeatherCycle ? 'CYCLE' : savedWeather);
     this.settingsModal.setGraphicsQuality(this.qualityManager.level);
@@ -353,11 +381,18 @@ export class Game {
     const trackOverlay = document.getElementById('track-selection-overlay') as HTMLElement;
     this.trackSelectionModal = new TrackSelectionModal(trackOverlay, {
       onSelectTrack: (trackId) => {
+        this.trackSelectorReturnToGarage = false;
         this.switchTrack(trackId);
         this.settingsModal.setTrack(trackId);
         canvas.focus();
       },
       onClose: () => {
+        // Closing the directory returns to the garage if that is where it was opened from
+        if (this.trackSelectorReturnToGarage) {
+          this.trackSelectorReturnToGarage = false;
+          this.openGarage();
+          return;
+        }
         canvas.focus();
       }
     });
@@ -515,6 +550,17 @@ export class Game {
       this.hud.announce(isMuted ? 'Audio muted' : 'Audio on');
     }
 
+    if (this.inputManager.consumeToggleRacingLine()) {
+      this.showRacingLine = !this.showRacingLine;
+      this.racingLineVisual?.setVisible(this.showRacingLine);
+      try {
+        localStorage.setItem('racingGame.racingLine', this.showRacingLine ? '1' : '0');
+      } catch {
+        // Storage unavailable: toggle still works for this session
+      }
+      this.hud.announce(this.showRacingLine ? 'Racing line on' : 'Racing line off');
+    }
+
     if (this.inputManager.consumeJump()) {
       this.vehiclePhysics.triggerJump(5.2);
       this.cameraManager.addShake(0.3);
@@ -559,8 +605,12 @@ export class Game {
       this.raceManager.updatePlayerProgression(this.vehiclePhysics.position, this.vehiclePhysics.trackDistance);
 
       // Replay recording step (sampled at 15 Hz internally)
-      const aiPhysics = this.aiSystem.opponents.map(o => o.physics);
-      this.replayRecorder.update(dt, this.raceManager.timer.raceTime, this.vehiclePhysics, aiPhysics);
+      const opponents = this.aiSystem.opponents;
+      this.replayAiPhysics.length = opponents.length;
+      for (let i = 0; i < opponents.length; i++) {
+        this.replayAiPhysics[i] = opponents[i].physics;
+      }
+      this.replayRecorder.update(dt, this.raceManager.timer.raceTime, this.vehiclePhysics, this.replayAiPhysics);
     } else if (this.raceManager.state === RaceState.FINISHED || this.raceManager.state === RaceState.RESULTS) {
       // Player coasts smoothly to halt after finish
       this.vehicleController.setEnabled(false);
@@ -614,6 +664,7 @@ export class Game {
     // 1. Synchronize Visual Vehicle Meshes with Interpolated Physics States
     this.vehicle.syncWithPhysics(this.vehiclePhysics, alpha);
     this.aiSystem.syncVisuals(alpha);
+    this.racingLineVisual?.update(dt);
 
     // 2. Update Camera Follow using Smooth Visual Interpolated Position & Heading
     const groundInfo = this.track.queryGroundElevation(this.cameraManager.camera.position, true);
@@ -632,13 +683,14 @@ export class Game {
     this.weatherManager.update(dt);
     this.rainSystem.update(dt, this.cameraManager.camera.position, this.vehiclePhysics.forwardSpeed);
 
-    const activeVehicles: VehiclePhysics[] = [this.vehiclePhysics];
+    this.activeVehicles.length = 0;
+    this.activeVehicles.push(this.vehiclePhysics);
     if (this.aiSystem && this.aiSystem.opponents) {
       for (const opp of this.aiSystem.opponents) {
-        activeVehicles.push(opp.physics);
+        this.activeVehicles.push(opp.physics);
       }
     }
-    this.tireSpraySystem.update(dt, activeVehicles, this.weatherManager.activeProfile.roadWetness);
+    this.tireSpraySystem.update(dt, this.activeVehicles, this.weatherManager.activeProfile.roadWetness);
 
     // 2c. Update Reactive Web Audio Engine (including procedural rain, tire spray & thunder)
     const isRaceActive = !this.isPaused &&
@@ -811,6 +863,34 @@ export class Game {
     }
   }
 
+  private loadDifficultyPreference(): AIDifficultyPreference {
+    try {
+      const saved = localStorage.getItem('racingGame.aiDifficultyMode');
+      if (saved === 'AUTO' || (saved && Object.values(AIDifficultyLevel).includes(saved as AIDifficultyLevel))) {
+        return saved as AIDifficultyPreference;
+      }
+    } catch {
+      // Storage unavailable: fall back to the career ramp
+    }
+    return 'AUTO';
+  }
+
+  /** Difficulty the AI field should run at for a circuit, honouring a manual override. */
+  private getEffectiveDifficulty(trackId: string): AIDifficultyLevel {
+    if (this.difficultyPreference !== 'AUTO') {
+      return this.difficultyPreference as AIDifficultyLevel;
+    }
+    return ProgressionManager.getInstance().getCareerDifficulty(trackId);
+  }
+
+  /** Re-applies the career/manual difficulty to the current circuit's AI field. */
+  private applyAIDifficulty(): AIDifficultyLevel {
+    const difficulty = this.getEffectiveDifficulty(this.track.definition.id);
+    if (this.raceManager) this.raceManager.config.difficulty = difficulty;
+    if (this.aiSystem) this.aiSystem.setDifficulty(difficulty);
+    return difficulty;
+  }
+
   /**
    * Restarts the current race with full grid respawn and countdown.
    */
@@ -818,6 +898,8 @@ export class Game {
     if (this.isReplayMode) {
       this.exitReplay();
     }
+    // Results of the previous race may have completed a circuit and raised the AI tier
+    this.applyAIDifficulty();
     this.setPaused(false);
     this.inputManager.clearInputs();
     this.resultsModal.hide();
@@ -879,7 +961,13 @@ export class Game {
 
     // 3. Create new AI roster
     this.raceManager.config.aiCount = count;
-    this.aiSystem = new AISystem(this.track, count, this.raceManager.config.difficulty, this.raceManager.config.laps);
+    this.aiSystem = new AISystem(
+      this.track,
+      count,
+      this.raceManager.config.difficulty,
+      this.raceManager.config.laps,
+      getCareerCircuit(this.track.definition.id)?.aiVehicles
+    );
     this.aiSystem.spawnOnGrid(this.track.startGrid);
     this.aiSystem.registerWithPositionManager(this.raceManager.positionManager);
 
@@ -889,7 +977,23 @@ export class Game {
       this.physicsWorld.addAIVehicle(opp.physics);
     }
     this.aiSystem.syncVisuals();
+    this.rebuildRacingLineVisual();
     this.restartRace();
+  }
+
+  /**
+   * Builds (or rebuilds) the on-road racing line overlay for the current AI racing line.
+   */
+  private rebuildRacingLineVisual(): void {
+    if (this.racingLineVisual) {
+      this.sceneManager.scene.remove(this.racingLineVisual.mesh);
+      this.racingLineVisual.dispose();
+      this.racingLineVisual = null;
+    }
+    const visual = new RacingLineVisual(this.aiSystem.racingLine);
+    visual.setVisible(this.showRacingLine);
+    this.racingLineVisual = visual;
+    this.sceneManager.add(visual.mesh);
   }
 
   /**
@@ -945,9 +1049,17 @@ export class Game {
     // 8. Rebind RaceManager to new track & clear stale AI participants
     this.raceManager.setTrack(this.track);
 
-    // 9. Rebuild AI System for new track
+    // 9. Rebuild AI System for new track (career tier + stage-matched AI grid)
     const aiCount = this.raceManager.config.aiCount;
-    this.aiSystem = new AISystem(this.track, aiCount, this.raceManager.config.difficulty, this.raceManager.config.laps);
+    const trackDifficulty = this.getEffectiveDifficulty(trackId);
+    this.raceManager.config.difficulty = trackDifficulty;
+    this.aiSystem = new AISystem(
+      this.track,
+      aiCount,
+      trackDifficulty,
+      this.raceManager.config.laps,
+      getCareerCircuit(trackId)?.aiVehicles
+    );
     this.aiSystem.spawnOnGrid(this.track.startGrid);
     this.aiSystem.registerWithPositionManager(this.raceManager.positionManager);
 
@@ -957,6 +1069,7 @@ export class Game {
       this.physicsWorld.addAIVehicle(opp.physics);
     }
     this.aiSystem.syncVisuals();
+    this.rebuildRacingLineVisual();
 
     // 10. Reset race state & start countdown
     this.applyQualityProfile(this.qualityManager.currentProfile);
@@ -1055,6 +1168,11 @@ export class Game {
     this.tireSpraySystem.dispose();
     this.environmentManager.dispose();
     this.assetManager.dispose();
+    if (this.racingLineVisual) {
+      this.sceneManager.scene.remove(this.racingLineVisual.mesh);
+      this.racingLineVisual.dispose();
+      this.racingLineVisual = null;
+    }
     this.aiSystem.dispose();
     this.garageManager.dispose();
     this.trackSelectionModal.close();
@@ -1128,6 +1246,7 @@ export class Game {
   }
 
   public openTrackSelector(): void {
+    this.trackSelectorReturnToGarage = this.garageManager.isOpen;
     if (this.garageManager.isOpen) {
       this.audioManager.stopWorkshopMusic();
       this.garageManager.close();

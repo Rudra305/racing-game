@@ -33,10 +33,11 @@ export class GarageManager {
     // 1. Load persisted selection & customizations
     const saved = loadGarageSaveData();
 
-    // Verify saved vehicle exists
+    // Verify saved vehicle exists and is still unlocked for this career profile
+    const progression = ProgressionManager.getInstance();
     let initialDef = VehicleRegistry.get(saved.selectedVehicleId);
-    if (!initialDef) {
-      initialDef = VehicleRegistry.getOrThrow('sports_apex_s1');
+    if (!initialDef || !progression.isVehicleUnlocked(initialDef.id)) {
+      initialDef = VehicleRegistry.getOrThrow('sports_porsche_930');
     }
 
     this.state = {
@@ -185,7 +186,15 @@ export class GarageManager {
   }
 
   public getSelectedVehicle(): { definition: VehicleDefinition; customization: VehicleCustomization } {
-    const def = VehicleRegistry.getOrThrow(this.state.selectedVehicleId);
+    const progression = ProgressionManager.getInstance();
+    let def = VehicleRegistry.getOrThrow(this.state.selectedVehicleId);
+    // Locked cars can be previewed in the showroom, but the race car must be an owned one
+    if (!progression.isVehicleUnlocked(def.id)) {
+      const fallback = VehicleRegistry.get('sports_porsche_930');
+      if (fallback && progression.isVehicleUnlocked(fallback.id)) {
+        def = fallback;
+      }
+    }
     const cust = this.getActiveCustomization(def);
     return { definition: def, customization: cust };
   }

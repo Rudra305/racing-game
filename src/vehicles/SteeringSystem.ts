@@ -21,8 +21,8 @@ export interface SteeringTelemetry {
 
 export const DEFAULT_STEERING_SETTINGS: SteeringSettings = {
   sensitivity: 1.0,
-  returnSpeed: 7.5,
-  smoothing: 6.5,
+  returnSpeed: 9.0,
+  smoothing: 11.0,
   steeringAssist: 'LOW',
   deadzone: 0.05,
   preset: 'Balanced'
@@ -80,13 +80,14 @@ export class SteeringSystem {
     let targetAngle = 0;
 
     if (!isCentering) {
-      // Build up input progressively (7.5/s) to prevent jarring binary keyboard snaps
-      const inputBlend = 1.0 - Math.exp(-8.0 * dt);
+      // Track the input closely (22/s) so a key press reaches the rack target quickly;
+      // the rack smoothing below is what keeps the physical turn-in progressive.
+      const inputBlend = 1.0 - Math.exp(-22.0 * dt);
       this.filteredInput += (val - this.filteredInput) * inputBlend;
 
-      // Progressive Response Curve (Cubic blend for precise straight-line control)
+      // Progressive Response Curve: strong mid-range authority, fine control near centre
       const fVal = this.filteredInput;
-      const curvedInput = 0.65 * (fVal * fVal * fVal) + 0.35 * fVal;
+      const curvedInput = 0.35 * (fVal * fVal * fVal) + 0.65 * fVal;
 
       // Sensitivity: scales input authority cleanly clamped to [-1, 1]
       const scaledInput = Math.max(-1.0, Math.min(1.0, curvedInput * this.settings.sensitivity));
@@ -95,7 +96,7 @@ export class SteeringSystem {
       // Speed-Sensitive Steering Multiplier:
       // Agility at low speeds (<35 km/h) and smooth progressive stability up to 300+ km/h
       const speedAboveBase = Math.max(0, (speedKmH - 30.0) / 120.0);
-      const speedMultiplier = Math.max(0.28, 1.0 / (1.0 + speedAboveBase * 1.35));
+      const speedMultiplier = Math.max(0.30, 1.0 / (1.0 + speedAboveBase * 1.15));
       this.telemetry.speedMultiplier = speedMultiplier;
 
       targetAngle = scaledInput * speedMultiplier * this.maxSteeringAngle;
@@ -148,20 +149,20 @@ export class SteeringSystem {
     this.settings.preset = preset;
     if (preset === 'Simulation') {
       this.settings.sensitivity = 0.85;
-      this.settings.returnSpeed = 6.5;
-      this.settings.smoothing = 5.5;
+      this.settings.returnSpeed = 8.0;
+      this.settings.smoothing = 8.5;
       this.settings.steeringAssist = 'OFF';
       this.settings.deadzone = 0.06;
     } else if (preset === 'Balanced') {
       this.settings.sensitivity = 1.0;
-      this.settings.returnSpeed = 7.5;
-      this.settings.smoothing = 6.5;
+      this.settings.returnSpeed = 9.0;
+      this.settings.smoothing = 11.0;
       this.settings.steeringAssist = 'LOW';
       this.settings.deadzone = 0.05;
     } else if (preset === 'Arcade') {
       this.settings.sensitivity = 1.25;
-      this.settings.returnSpeed = 9.0;
-      this.settings.smoothing = 8.5;
+      this.settings.returnSpeed = 11.0;
+      this.settings.smoothing = 14.0;
       this.settings.steeringAssist = 'MEDIUM';
       this.settings.deadzone = 0.03;
     }

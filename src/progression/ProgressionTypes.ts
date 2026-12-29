@@ -33,6 +33,8 @@ export interface ProgressionData {
   credits: number;
   unlockedVehicles: string[];
   unlockedTracks: string[];
+  /** Career circuits the player has finished; drives the AI difficulty ramp. */
+  completedTracks: string[];
   personalBests: Record<string, PersonalBestRecord>; // trackId -> PB
   stats: CareerStats;
   settings: UserAccessibilitySettings;
@@ -47,6 +49,8 @@ export interface RaceRewardResult {
   newLevel: number;
   newUnlockedVehicles: string[];
   newUnlockedTracks: string[];
+  /** True the first time the player finishes a given circuit. */
+  completedCircuit: boolean;
   isNewPersonalBestLap: boolean;
   isNewPersonalBestRace: boolean;
   cleanRaceBonus: boolean;
@@ -62,31 +66,31 @@ export interface UnlockMilestone {
 export const UNLOCK_MILESTONES: UnlockMilestone[] = [
   {
     level: 1,
-    vehicleIds: ['sports_porsche_930', 'rally_subaru_22b', 'suv_ford_raptor'],
+    vehicleIds: ['sports_porsche_930', 'rally_subaru_22b', 'suv_ford_f150_raptor'],
     trackIds: ['alpine-circuit'],
     description: 'Starter Roster: Classic 930 Turbo, 22B STi Rally, Raptor SUV & Alpine Test Circuit'
   },
   {
     level: 2,
-    vehicleIds: ['sports_toyota_supra'],
+    vehicleIds: ['sports_toyota_supra_rz', 'rally_mitsubishi_evo6'],
     trackIds: ['desert-canyon'],
-    description: 'Level 2: 1994 Toyota Supra Turbo & Canyon Diablo Speedway'
+    description: 'Level 2: Toyota Supra RZ, Mitsubishi Evo VI & Canyon Diablo Speedway'
   },
   {
     level: 3,
-    vehicleIds: ['supercar_mclaren_765lt'],
+    vehicleIds: ['supercar_mclaren_765lt', 'sports_toyota_gr_supra'],
     trackIds: ['coastal-speedway'],
-    description: 'Level 3: 2020 McLaren 765LT & Pacific Coastal Speedway'
+    description: 'Level 3: 2020 McLaren 765LT, GR Supra & Pacific Coastal Speedway'
   },
   {
     level: 4,
-    vehicleIds: ['supercar_mclaren_f1'],
+    vehicleIds: ['supercar_ferrari_296', 'rally_mitsubishi_evo_tme'],
     trackIds: ['gp-technical'],
-    description: 'Level 4: 1995 McLaren F1 & Grand Prix Technical Circuit'
+    description: 'Level 4: Ferrari 296 GTB, Evo TME & Grand Prix Technical Circuit'
   },
   {
     level: 5,
-    vehicleIds: ['formula_clean'],
-    description: 'Level 5 (Master): Apex Formula Single-Seater'
+    vehicleIds: ['formula_mclaren_mcl35m', 'formula_red_bull_f1'],
+    description: 'Level 5 (Master): Formula single-seaters'
   }
 ];

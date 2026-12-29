@@ -15,16 +15,38 @@ A high-performance, production-quality browser-based 3D racing game built from s
   * 6-speed automatic transmission with realistic gear-speed thresholds and clutch slip during launches.
   * Smooth automatic downshifts and reverse gear engagement.
 * **Speed-Sensitive Steering (`SteeringSystem.ts`)**:
-  * Input deadzone, cubic response curve, and progressive high-speed authority tapering (0–160+ km/h).
+  * Input deadzone, progressive response curve, and high-speed authority tapering (0–160+ km/h) tuned for quick keyboard turn-in (most steering lock arrives within ~0.2 s) without twitchiness at speed.
   * Counter-steer drift assist (`OFF`, `LOW`, `MEDIUM`, `HIGH`).
+* **Brake Priority & Responsive Pedals (`VehiclePhysics.ts`)**:
+  * The brake pedal overrides throttle while driving forward, so digital-key players who overlap accelerate and brake in a braking zone still get full braking force instead of a partial, sluggish stop.
+  * Braking is grip-limited (≈1.3 g on the starter cars) and immediate once the pedal is pressed.
 * **4-Wheel Suspension & Weight Transfer (`SuspensionSystem.ts`)**:
   * Independent spring-damper nodes (FL, FR, RL, RR) with longitudinal pitch (dive/squat) and lateral body roll.
   * High-frequency rumble when riding kerbs.
-* **Tire Friction & Drift Dynamics (`TireSystem.ts`)**:
+* **Tire Friction & Drift Dynamics (`TireSystem.ts`, `VehiclePhysics.ts`)**:
   * 4-wheel friction circle and slip angle calculation.
-  * Handbrake (`Space`) rear traction break for controllable drifting.
+  * Grip-limited cornering: yaw rate is capped by the lateral grip available from the dynamic wheel loads (weight transfer + aero downforce), so overdriving results in real understeer instead of impossible cornering speeds.
+  * Handbrake (`Space`) unlocks the rear and couples body rotation into outward slip, for a controllable slide.
+* **Optimal Racing Line (`AIRacingLine.ts`, `RacingLineVisual.ts`)**:
+  * A constrained minimum-curvature line is solved across the whole circuit (biharmonic relaxation clamped to the road corridor).
+  * Drawn on the road as a translucent chevron ribbon so the player can see and follow the optimal path (toggle with `L`, shown by default).
+  * Every AI driver follows the same standard line, offset by their personality (line bias, pace, aggression, consistency).
+* **Physics-Based AI (`AIController.ts`, `AISpeedProfile.ts`)**:
+  * Per-car cornering envelopes derived from the car's own mass, grip, downforce, braking traction and steering geometry, with a backward braking pass around the full lap.
+  * Difficulty tiers (Easy → Expert) differ in pace, braking anticipation, look-ahead and mistake rate; all AI still complete clean laps.
+  * AI drivers command steering angles directly (no player steering curve) and recover from wrong-way spins.
+* **Career Ladder & Difficulty Ramp (`CareerLadder.ts`, `ProgressionManager.ts`)**:
+  * Four-stage career order: Alpine Test Circuit → Canyon Diablo Speedway → Coastal Speedway → Grand Prix Technical.
+  * AI difficulty rises one tier for every circuit you complete (Easy → Normal → Hard → Expert); once all four circuits are finished, every circuit races on Expert.
+  * Each stage's AI grid drives cars from the tier unlocked for that stage (starters on Alpine, rally/sports on Canyon, supercars on Coastal and Grand Prix) and is balanced around the best car you own at that point, so a clean lap is always enough to fight for the win while each stage gets tighter.
+  * Finishing a circuit for the first time awards a flat circuit-completion bonus (XP and credits) so a completed circuit always advances a driver level and unlocks the next circuit plus its cars. Unlock milestones use the real showroom vehicle IDs.
+  * The Settings modal defaults to **Career (rises each circuit)**; a manual Easy–Expert override can still be selected. The circuit directory shows each track's current AI tier and completion state.
+* **Collision Physics (`CollisionResolver.ts`, `PhysicsWorld.ts`)**:
+  * Velocity-based barrier response: normal restitution, angle-dependent scrape friction, nose alignment and spin damping.
+  * Vehicle-to-vehicle collisions use two oriented collision circles per car (front/rear axle), mass-weighted impulses, tangential friction and yaw torque from off-centre contacts.
+  * Impact severity drives camera shake and audio; contact events are debounced.
 * **Surface Classification (`SurfaceSystem.ts`)**:
-  * Dynamic surface properties for `ASPHALT`, `KERB`, and `GRASS` with custom grip and rolling resistance.
+  * Dynamic surface properties for `ASPHALT`, `KERB`, and `GRASS` with custom grip, rolling resistance, drive-traction and braking modifiers.
 * **Dynamic Follow Camera (`CameraManager.ts`)**:
   * Acceleration setback, braking push, speed-adaptive FOV ($60^\circ \to 78^\circ$), curb rumble, and ground collision prevention.
 * **Modern Telemetry HUD & Settings Modal**:
@@ -52,6 +74,7 @@ A high-performance, production-quality browser-based 3D racing game built from s
 | **Steer Left / Right** | `A` / `D` | `←` / `→` (Arrows) |
 | **Handbrake / Drift** | `Space` | Gamepad `A` / `RB` |
 | **Reset to Checkpoint** | `R` | Gamepad `X` |
+| **Toggle Optimal Racing Line** | `L` | HUD announcement |
 | **Pause / Resume Menu** | `Escape` | Gamepad `Start` |
 | **Open Settings Modal** | `O` | Click `⚙️ SETTINGS` button, or from the pause menu |
 | **Toggle Mute** | `M` | Click `AUDIO` button, or gamepad `Y` |
@@ -104,7 +127,16 @@ npm run test        # Vitest unit tests
 npm run build       # Type check + Vite production bundle
 ```
 
-Unit tests cover the pure gameplay systems: drivetrain shifting and rev limiting, speed-sensitive steering and presets, surface classification and wet grip blending, race/lap timing, and progression rewards. The same four checks run in GitHub Actions on every push to `main` and on pull requests (`.github/workflows/ci.yml`).
+Tests cover both unit-level systems and full-circuit simulation:
+
+* **Unit tests** — drivetrain shifting and rev limiting, speed-sensitive steering (including turn-in responsiveness and presets), brake-priority under held throttle, surface classification and wet grip blending, race/lap timing, sequential checkpoint validation, progression rewards and the career difficulty/level ramp.
+* **Career ladder tests** — each completed circuit raises the AI tier, unlock IDs all resolve to real vehicles, and every stage's AI field laps slower than a perfect reference lap in the tier car yet within a tight, monotonically shrinking margin (Easy → Expert).
+* **Complete-circuit driving tests** — headless 60 Hz physics runs over two full laps of all four circuits with every vehicle preset (Sports, Supercar, Rally, Formula). They assert the car stays on the road, never contacts a barrier, never teleports or stalls, posts realistic lap times, and follows the racing line; vehicle classes are checked for competitive performance ordering.
+* **Racing line tests** — the optimized line stays fully on the asphalt, is continuous, reduces RMS/peak curvature and theoretical lap time versus the centerline, and its corner speeds are slow in corners, fast on straights, and brake-feasible.
+* **AI tests** — difficulty tiers are ordered by lap time, every difficulty completes clean laps, the eight-driver roster yields distinct but competitive lap times, and awareness/recovery behaviors are verified.
+* **Collision tests** — rear-end momentum transfer, mass weighting, side-swipe separation, T-bone yaw, barrier bounce/scrape response and energy conservation.
+
+The same four checks (`typecheck`, `lint`, `test`, `build`) run in GitHub Actions on every push to `main` and on pull requests (`.github/workflows/ci.yml`).
 
 ---
 
@@ -119,6 +151,7 @@ src/
 ├── input/           # Keyboard, gamepad, and touch input merged into analogue driving input
 ├── performance/     # 60fps/100fps performance & telemetry overlay
 ├── physics/         # VehiclePhysics, PhysicsWorld, SurfaceSystem
+├── progression/     # Career ladder, XP/level progression, unlock milestones
 ├── rendering/       # Three.js WebGL Renderer, SceneManager, CameraManager
 ├── tracks/          # CatmullRom procedural spline track, barriers, kerbs, checkpoints
 ├── ui/              # HUD, PauseOverlay, SettingsModal, TrackSelectionModal, ResultsModal, ModalFocus

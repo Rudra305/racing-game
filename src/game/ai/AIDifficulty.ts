@@ -23,10 +23,10 @@ export interface AIDifficultyProfile {
 
 export const AI_DIFFICULTY_PROFILES: Record<AIDifficultyLevel, AIDifficultyProfile> = {
   [AIDifficultyLevel.EASY]: {
-    targetSpeedFactor: 1.0,
+    targetSpeedFactor: 0.90,
     maxSpeedCapMs: 999.0,
-    brakingAggression: 0.72,
-    brakingDistanceMultiplier: 1.25,
+    brakingAggression: 0.70,
+    brakingDistanceMultiplier: 1.35,
     racingLineStrictness: 0.50,
     apexStrictness: 0.50,
     lineOffsetMax: 0.90,
@@ -39,14 +39,14 @@ export const AI_DIFFICULTY_PROFILES: Record<AIDifficultyLevel, AIDifficultyProfi
     steeringSmoothing: 15.0,
     lookAheadFactor: 0.96,
     recoverySpeed: 0.90,
-    errorProbability: 0.04,
-    errorIntensity: 0.25
+    errorProbability: 0.05,
+    errorIntensity: 0.32
   },
   [AIDifficultyLevel.NORMAL]: {
-    targetSpeedFactor: 1.0,
+    targetSpeedFactor: 0.935,
     maxSpeedCapMs: 999.0,
-    brakingAggression: 0.88,
-    brakingDistanceMultiplier: 1.10,
+    brakingAggression: 0.86,
+    brakingDistanceMultiplier: 1.20,
     racingLineStrictness: 0.80,
     apexStrictness: 0.80,
     lineOffsetMax: 0.45,
@@ -59,14 +59,14 @@ export const AI_DIFFICULTY_PROFILES: Record<AIDifficultyLevel, AIDifficultyProfi
     steeringSmoothing: 19.0,
     lookAheadFactor: 1.00,
     recoverySpeed: 1.00,
-    errorProbability: 0.015,
-    errorIntensity: 0.15
+    errorProbability: 0.022,
+    errorIntensity: 0.20
   },
   [AIDifficultyLevel.HARD]: {
-    targetSpeedFactor: 1.0,
+    targetSpeedFactor: 0.955,
     maxSpeedCapMs: 999.0,
-    brakingAggression: 0.98,
-    brakingDistanceMultiplier: 1.00,
+    brakingAggression: 0.96,
+    brakingDistanceMultiplier: 1.08,
     racingLineStrictness: 0.95,
     apexStrictness: 0.95,
     lineOffsetMax: 0.15,
@@ -79,14 +79,14 @@ export const AI_DIFFICULTY_PROFILES: Record<AIDifficultyLevel, AIDifficultyProfi
     steeringSmoothing: 24.0,
     lookAheadFactor: 1.06,
     recoverySpeed: 1.15,
-    errorProbability: 0.003,
-    errorIntensity: 0.06
+    errorProbability: 0.007,
+    errorIntensity: 0.08
   },
   [AIDifficultyLevel.EXPERT]: {
-    targetSpeedFactor: 1.0,
+    targetSpeedFactor: 0.972,
     maxSpeedCapMs: 999.0,
     brakingAggression: 1.00,
-    brakingDistanceMultiplier: 0.96,
+    brakingDistanceMultiplier: 0.98,
     racingLineStrictness: 1.00,
     apexStrictness: 1.00,
     lineOffsetMax: 0.0,

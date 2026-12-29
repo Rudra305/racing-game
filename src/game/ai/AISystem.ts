@@ -8,16 +8,18 @@ import { StartGrid } from '../../tracks/StartGrid';
 import { NearbyVehicleInfo } from './AICollisionAvoidance';
 import { PositionManager } from '../race/PositionManager';
 import { VehicleRegistry } from '../../vehicles/VehicleRegistry';
+import { VehicleDefinition } from '../../vehicles/VehicleDefinition';
 
-const DEFAULT_AI_ROSTER: AIDriverProfile[] = [
-  { id: 'ai-1', name: 'Marco Rossi', color: 0xd62828, lineOffset: -0.2 },
-  { id: 'ai-2', name: 'Elena Vance', color: 0xf77f00, lineOffset: 0.15 },
-  { id: 'ai-3', name: 'Takeshi Sato', color: 0x2a9d8f, lineOffset: -0.1 },
-  { id: 'ai-4', name: 'Lucas Dubois', color: 0x7209b7, lineOffset: 0.25 },
-  { id: 'ai-5', name: 'Sophie Müller', color: 0x4cc9f0, lineOffset: -0.3 },
-  { id: 'ai-6', name: 'Carlos Mendez', color: 0xe76f51, lineOffset: 0.05 },
-  { id: 'ai-7', name: 'Aria Lindqvist', color: 0xe0e1dd, lineOffset: -0.15 },
-  { id: 'ai-8', name: 'Viktor Novak', color: 0xb5179e, lineOffset: 0.3 }
+// Distinct driver personalities: pace (corner speed), aggression (passing), consistency (mistake rate)
+export const DEFAULT_AI_ROSTER: AIDriverProfile[] = [
+  { id: 'ai-1', name: 'Marco Rossi', color: 0xd62828, lineOffset: -0.25, pace: 1.0, aggression: 0.85, consistency: 0.94 },
+  { id: 'ai-2', name: 'Elena Vance', color: 0xf77f00, lineOffset: 0.2, pace: 0.988, aggression: 0.6, consistency: 0.86 },
+  { id: 'ai-3', name: 'Takeshi Sato', color: 0x2a9d8f, lineOffset: -0.15, pace: 0.994, aggression: 0.4, consistency: 0.97 },
+  { id: 'ai-4', name: 'Lucas Dubois', color: 0x7209b7, lineOffset: 0.3, pace: 0.978, aggression: 0.95, consistency: 0.78 },
+  { id: 'ai-5', name: 'Sophie Müller', color: 0x4cc9f0, lineOffset: -0.35, pace: 0.984, aggression: 0.55, consistency: 0.9 },
+  { id: 'ai-6', name: 'Carlos Mendez', color: 0xe76f51, lineOffset: 0.1, pace: 0.99, aggression: 0.7, consistency: 0.84 },
+  { id: 'ai-7', name: 'Aria Lindqvist', color: 0xe0e1dd, lineOffset: -0.1, pace: 0.97, aggression: 0.3, consistency: 0.92 },
+  { id: 'ai-8', name: 'Viktor Novak', color: 0xb5179e, lineOffset: 0.35, pace: 0.996, aggression: 0.8, consistency: 0.8 }
 ];
 
 export class AISystem {
@@ -35,20 +37,26 @@ export class AISystem {
     track: Track,
     aiCount: number = 5,
     difficulty: AIDifficultyLevel = AIDifficultyLevel.NORMAL,
-    totalLaps: number = 3
+    totalLaps: number = 3,
+    vehicleIds?: string[]
   ) {
     this.track = track;
     this.difficulty = difficulty;
     this.racingLine = new AIRacingLine(track.sampler);
 
-    this.createOpponents(aiCount, totalLaps);
+    this.createOpponents(aiCount, totalLaps, vehicleIds);
   }
 
-  public createOpponents(count: number, totalLaps: number = 3): void {
+  public createOpponents(count: number, totalLaps: number = 3, vehicleIds?: string[]): void {
     this.opponents = [];
     const clampedCount = Math.min(DEFAULT_AI_ROSTER.length, Math.max(1, count));
     const trackPreset = this.track.definition.environmentPreset || this.track.definition.name;
-    const suggestedVehicles = VehicleRegistry.getSuggestedAIVehicles(trackPreset, clampedCount);
+    const careerVehicles = (vehicleIds ?? [])
+      .map((id) => VehicleRegistry.get(id))
+      .filter((def): def is VehicleDefinition => !!def);
+    const suggestedVehicles = careerVehicles.length > 0
+      ? careerVehicles
+      : VehicleRegistry.getSuggestedAIVehicles(trackPreset, clampedCount);
 
     for (let i = 0; i < clampedCount; i++) {
       const profile = DEFAULT_AI_ROSTER[i];

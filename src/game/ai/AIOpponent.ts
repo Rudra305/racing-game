@@ -3,7 +3,7 @@ import { Vehicle } from '../../vehicles/Vehicle';
 import { VehiclePhysics } from '../../physics/VehiclePhysics';
 import { VehicleDefinition } from '../../vehicles/VehicleDefinition';
 import { VehicleRegistry } from '../../vehicles/VehicleRegistry';
-import { AIController } from './AIController';
+import { AIController, AIDriverTraits, DEFAULT_DRIVER_TRAITS } from './AIController';
 import { LapManager } from '../race/LapManager';
 import { CheckpointManager } from '../race/CheckpointManager';
 import { Checkpoint } from '../../tracks/Checkpoint';
@@ -13,6 +13,10 @@ export interface AIDriverProfile {
   name: string;
   color: number;
   lineOffset: number; // -1.0 (left bias) to +1.0 (right bias)
+  /** Driver skill traits; omitted fields fall back to DEFAULT_DRIVER_TRAITS. */
+  pace?: number;
+  aggression?: number;
+  consistency?: number;
   preferredVehicleId?: string;
 }
 
@@ -23,6 +27,7 @@ export class AIOpponent {
   public readonly vehicle: Vehicle;
   public readonly physics: VehiclePhysics;
   public readonly controller: AIController;
+  public readonly traits: AIDriverTraits;
   public readonly lapManager: LapManager;
   public readonly checkpointManager: CheckpointManager;
 
@@ -52,8 +57,16 @@ export class AIOpponent {
     // Physical Simulation using the canonical vehicle configuration
     this.physics = new VehiclePhysics(this.definition.config);
 
+    // Driver personality traits
+    this.traits = {
+      ...DEFAULT_DRIVER_TRAITS,
+      pace: profile.pace ?? DEFAULT_DRIVER_TRAITS.pace,
+      aggression: profile.aggression ?? DEFAULT_DRIVER_TRAITS.aggression,
+      consistency: profile.consistency ?? DEFAULT_DRIVER_TRAITS.consistency
+    };
+
     // AI Decision Controller
-    this.controller = new AIController(profile.lineOffset);
+    this.controller = new AIController(profile.lineOffset, this.traits);
 
     // Race Progress Trackers
     this.lapManager = new LapManager(totalLaps);

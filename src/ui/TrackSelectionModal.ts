@@ -203,6 +203,8 @@ export class TrackSelectionModal {
               const isUnlocked = progression.isTrackUnlocked(track.id);
               const unlockReq = progression.getTrackUnlockRequirement(track.id);
               const pb = progression.getPersonalBest(track.id);
+              const careerDifficulty = progression.getCareerDifficulty(track.id);
+              const isCompleted = progression.isCircuitCompleted(track.id);
 
               const difficultyColor = track.difficulty === 'Technical' ? '#d29922' :
                                       track.difficulty === 'High-Speed' ? '#f85149' :
@@ -235,6 +237,12 @@ export class TrackSelectionModal {
                       <span style="font-size: 11px; font-weight: 800; color: ${isUnlocked ? difficultyColor : '#8b949e'}; border: 1px solid ${difficultyColor}44; background: ${difficultyColor}18; padding: 2px 7px; border-radius: 4px; text-transform: uppercase;">
                         ${!isUnlocked ? `🔒 ${unlockReq}` : (track.difficulty || 'Balanced')}
                       </span>
+                    </div>
+
+                    <!-- Career stage info -->
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;">
+                      <span style="color: #79c0ff;">AI difficulty: ${careerDifficulty}</span>
+                      <span style="color: ${isCompleted ? '#7ee787' : '#8b949e'};">${isCompleted ? 'Completed' : 'Not completed'}</span>
                     </div>
 
                     <!-- SVG Wireframe Preview -->
