@@ -145,6 +145,34 @@ describe('InputManager — keyboard mapping', () => {
     expect(manager.getDrivingInput().throttle).toBe(0);
     expect(manager.getActions().accelerate).toBe(false);
   });
+
+  it('cycles the camera on a C tap and looks back while C is held', () => {
+    vi.useFakeTimers();
+    try {
+      manager.init();
+
+      // Short tap: no look-back, camera cycle fires on release
+      keyEvent('keydown', 'KeyC', 'c');
+      vi.advanceTimersByTime(60);
+      manager.update();
+      expect(manager.isLookBackHeld).toBe(false);
+      keyEvent('keyup', 'KeyC', 'c');
+      expect(manager.consumeCameraCycle()).toBe(true);
+      expect(manager.consumeCameraCycle()).toBe(false);
+      expect(manager.isLookBackHeld).toBe(false);
+
+      // Hold: look-back activates, releasing does not cycle the camera
+      keyEvent('keydown', 'KeyC', 'c');
+      vi.advanceTimersByTime(260);
+      manager.update();
+      expect(manager.isLookBackHeld).toBe(true);
+      keyEvent('keyup', 'KeyC', 'c');
+      expect(manager.isLookBackHeld).toBe(false);
+      expect(manager.consumeCameraCycle()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('InputManager — gamepad mapping', () => {

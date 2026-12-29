@@ -49,14 +49,17 @@ export class AISystem {
 
   public createOpponents(count: number, totalLaps: number = 3, vehicleIds?: string[]): void {
     this.opponents = [];
-    const clampedCount = Math.min(DEFAULT_AI_ROSTER.length, Math.max(1, count));
+    // 0 is valid: Time Attack runs the same system with an empty field
+    const clampedCount = Math.min(DEFAULT_AI_ROSTER.length, Math.max(0, count));
     const trackPreset = this.track.definition.environmentPreset || this.track.definition.name;
     const careerVehicles = (vehicleIds ?? [])
       .map((id) => VehicleRegistry.get(id))
       .filter((def): def is VehicleDefinition => !!def);
-    const suggestedVehicles = careerVehicles.length > 0
-      ? careerVehicles
-      : VehicleRegistry.getSuggestedAIVehicles(trackPreset, clampedCount);
+    const suggestedVehicles = clampedCount === 0
+      ? []
+      : careerVehicles.length > 0
+        ? careerVehicles
+        : VehicleRegistry.getSuggestedAIVehicles(trackPreset, clampedCount);
 
     for (let i = 0; i < clampedCount; i++) {
       const profile = DEFAULT_AI_ROSTER[i];

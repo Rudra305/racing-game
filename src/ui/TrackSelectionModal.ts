@@ -3,9 +3,10 @@ import { TrackManager } from '../tracks/TrackManager';
 import { ProgressionManager } from '../progression/ProgressionManager';
 import { RaceTimer } from '../game/race/RaceTimer';
 import { ModalFocusTrap } from './ModalFocus';
+import { RaceMode } from '../game/race/RaceConfig';
 
 export interface TrackSelectionCallbacks {
-  onSelectTrack: (trackId: string) => void;
+  onSelectTrack: (trackId: string, mode: RaceMode) => void;
   onClose?: () => void;
 }
 
@@ -13,6 +14,7 @@ export class TrackSelectionModal {
   private overlay: HTMLElement;
   private callbacks: TrackSelectionCallbacks;
   private currentTrackId: string = 'alpine-circuit';
+  private mode: RaceMode = 'RACE';
   private isOpen: boolean = false;
   private focusTrap = new ModalFocusTrap();
 
@@ -21,8 +23,9 @@ export class TrackSelectionModal {
     this.callbacks = callbacks;
   }
 
-  public open(currentTrackId: string): void {
+  public open(currentTrackId: string, mode: RaceMode = 'RACE'): void {
     this.currentTrackId = currentTrackId;
+    this.mode = mode;
     this.isOpen = true;
     this.overlay.setAttribute('role', 'dialog');
     this.overlay.setAttribute('aria-modal', 'true');
@@ -166,9 +169,38 @@ export class TrackSelectionModal {
                 </button>
               </div>
               <p style="margin: 0; font-size: 13px; color: #8b949e;">
-                Select a high-fidelity racing circuit with distinct biomes, elevation relief, and tuned racing lines.
+                ${this.mode === 'TIME_ATTACK'
+                  ? 'Time Attack: solo laps against a ghost of your best lap, live delta, and bronze / silver / gold medals.'
+                  : 'Select a high-fidelity racing circuit with distinct biomes, elevation relief, and tuned racing lines.'}
               </p>
             </div>
+            <div style="display: flex; align-items: center; gap: 12px;">
+              <div role="group" aria-label="Game mode" style="display: flex; gap: 4px; background: rgba(13, 17, 23, 0.8); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 3px;">
+                <button type="button" class="btn-race-mode" data-mode="RACE" aria-pressed="${this.mode === 'RACE' ? 'true' : 'false'}" style="
+                  background: ${this.mode === 'RACE' ? '#1f6feb' : 'transparent'};
+                  border: none;
+                  color: ${this.mode === 'RACE' ? '#ffffff' : '#8b949e'};
+                  font-size: 11px;
+                  font-weight: 800;
+                  letter-spacing: 0.06em;
+                  padding: 7px 12px;
+                  border-radius: 6px;
+                  cursor: pointer;
+                  text-transform: uppercase;
+                ">Race</button>
+                <button type="button" class="btn-race-mode" data-mode="TIME_ATTACK" aria-pressed="${this.mode === 'TIME_ATTACK' ? 'true' : 'false'}" style="
+                  background: ${this.mode === 'TIME_ATTACK' ? '#1f6feb' : 'transparent'};
+                  border: none;
+                  color: ${this.mode === 'TIME_ATTACK' ? '#ffffff' : '#8b949e'};
+                  font-size: 11px;
+                  font-weight: 800;
+                  letter-spacing: 0.06em;
+                  padding: 7px 12px;
+                  border-radius: 6px;
+                  cursor: pointer;
+                  text-transform: uppercase;
+                ">Time Attack</button>
+              </div>
             <button id="btn-close-track-modal" type="button" aria-label="Close circuit directory" style="
               background: rgba(255, 255, 255, 0.06);
               border: 1px solid rgba(255, 255, 255, 0.12);
@@ -185,6 +217,7 @@ export class TrackSelectionModal {
             ">
               ✕
             </button>
+            </div>
           </div>
 
           <!-- Circuit Grid Cards -->
@@ -349,6 +382,18 @@ export class TrackSelectionModal {
       closeBtn.addEventListener('click', () => this.close());
     }
 
+    const modeBtns = this.overlay.querySelectorAll<HTMLElement>('.btn-race-mode');
+    modeBtns.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const nextMode = btn.getAttribute('data-mode') === 'TIME_ATTACK' ? 'TIME_ATTACK' : 'RACE';
+        if (nextMode === this.mode) return;
+        this.mode = nextMode;
+        this.render();
+        this.overlay.querySelector<HTMLElement>(`.btn-race-mode[data-mode="${nextMode}"]`)?.focus({ preventScroll: true });
+      });
+    });
+
     const debugBtn = this.overlay.querySelector('#btn-debug-unlock-track');
     if (debugBtn) {
       debugBtn.addEventListener('click', (e) => {
@@ -395,7 +440,7 @@ export class TrackSelectionModal {
 
   private selectTrack(trackId: string): void {
     this.currentTrackId = trackId;
-    this.callbacks.onSelectTrack(trackId);
+    this.callbacks.onSelectTrack(trackId, this.mode);
     this.close();
   }
 }

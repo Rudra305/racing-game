@@ -51,8 +51,15 @@ A high-performance, production-quality browser-based 3D racing game built from s
   * Impact severity drives camera shake and audio; contact events are debounced.
 * **Surface Classification (`SurfaceSystem.ts`)**:
   * Dynamic surface properties for `ASPHALT`, `KERB`, and `GRASS` with custom grip, rolling resistance, drive-traction and braking modifiers.
-* **Dynamic Follow Camera (`CameraManager.ts`)**:
-  * Acceleration setback, braking push, speed-adaptive FOV ($60^\circ \to 78^\circ$), curb rumble, and ground collision prevention.
+* **Camera Suite (`CameraManager.ts`)**:
+  * Four modes cycled with `C` (or gamepad `LB`): Chase Far, Chase Close, Hood, and Bumper. Holding `C` looks back 180° around the car.
+  * Acceleration setback, braking push, speed-adaptive FOV ($60^\circ \to 78^\circ$), curb rumble, and ground collision prevention on chase cams; rigid car-mounted view on hood/bumper cams. The chosen mode is remembered between sessions.
+* **Tire Feedback Layer (`TireEffectsSystem.ts`)**:
+  * Ring-buffered skid-mark ribbons laid down by tires sliding past their grip peak or locked by the handbrake, with a long fade-out.
+  * Pooled tire smoke on tarmac and dust plumes on grass, driven by the tire model's slip angles and drift state.
+* **Time Attack**:
+  * Pick **Time Attack** in the circuit directory (`T`) to run solo laps against a translucent ghost of your best lap, with a live delta readout (green faster / red slower), Bronze / Silver / Gold targets based on circuit length, and a dedicated results screen.
+  * Best-lap traces are stored per circuit so the ghost, delta and target return on the next session; Time Attack records personal best laps without affecting career progression.
 * **Modern Telemetry HUD & Settings Modal**:
   * Digital KM/H speedometer, gear badge, RPM bar with redline, surface indicator, and lap/checkpoint tracking.
   * In-game settings modal (`O` or button) for sensitivity, return speed, assist, and vehicle chassis presets (`Sports`, `Supercar`, `Rally`, `Formula`).
@@ -78,7 +85,10 @@ A high-performance, production-quality browser-based 3D racing game built from s
 | **Steer Left / Right** | `A` / `D` | `←` / `→` (Arrows) |
 | **Handbrake / Drift** | `Space` | Gamepad `A` / `RB` |
 | **Reset to Checkpoint** | `R` | Gamepad `X` |
+| **Cycle Camera** | `C` (tap) | Gamepad `LB` (tap) |
+| **Look Back** | Hold `C` | Hold gamepad `LB` |
 | **Toggle Optimal Racing Line** | `L` | HUD announcement |
+| **Toggle Collision Debug** | `F2` | — |
 | **Pause / Resume Menu** | `Escape` | Gamepad `Start` |
 | **Open Settings Modal** | `O` | Click `⚙️ SETTINGS` button, or from the pause menu |
 | **Toggle Mute** | `M` | Click `AUDIO` button, or gamepad `Y` |
@@ -88,7 +98,7 @@ A high-performance, production-quality browser-based 3D racing game built from s
 
 ### 🎮 Gamepad
 
-Connect any standard-mapping controller and press a button to activate it. The left stick steers with a built-in deadzone, `RT`/`LT` give analogue throttle and brake, the D-pad works as a digital fallback, `A` is the handbrake, `X` resets to the last checkpoint, `Y` toggles mute, and `Start` pauses or resumes.
+Connect any standard-mapping controller and press a button to activate it. The left stick steers with a built-in deadzone, `RT`/`LT` give analogue throttle and brake, the D-pad works as a digital fallback, `A` is the handbrake, `X` resets to the last checkpoint, `Y` toggles mute, `LB` taps to cycle the camera and holds to look back, and `Start` pauses or resumes.
 
 ### 📱 Touch
 

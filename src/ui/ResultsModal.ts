@@ -5,6 +5,8 @@ import { AIDifficultyLevel } from '../game/race/RaceConfig';
 import { VehicleRegistry } from '../vehicles/VehicleRegistry';
 import { TrackManager } from '../tracks/TrackManager';
 import { ModalFocusTrap } from './ModalFocus';
+import { RaceTimer } from '../game/race/RaceTimer';
+import { TimeAttackResult } from '../game/timeattack/TimeAttackSystem';
 
 export interface ResultsModalCallbacks {
   onRaceAgain: () => void;
@@ -347,6 +349,217 @@ export class ResultsModal {
       this.callbacks.onSelectTrack();
     });
 
+    this.overlay.querySelector('#btn-results-garage')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hide();
+      this.callbacks.onOpenGarage();
+    });
+  }
+
+  /**
+   * Solo Time Attack summary: best lap, medals, lap list and personal-best delta.
+   * Does not award career rewards or mark the circuit as completed.
+   */
+  public showTimeAttack(params: {
+    result: TimeAttackResult;
+    trackId: string;
+    vehicleId: string;
+    weather: string;
+    totalLaps: number;
+    hasReplay: boolean;
+  }): void {
+    const { result, trackId, vehicleId, weather, totalLaps, hasReplay } = params;
+
+    const vehicleDef = VehicleRegistry.get(vehicleId);
+    const vehicleName = vehicleDef ? vehicleDef.name : 'Apex GT-R';
+    const trackDef = TrackManager.getAvailableTracks().find(t => t.id === trackId);
+    const trackName = trackDef ? trackDef.name : 'Alpine Test Circuit';
+
+    const best = result.bestLap;
+    const targets = result.medalTargets;
+    const goldHit = best > 0 && targets.gold > 0 && best <= targets.gold;
+    const silverHit = best > 0 && targets.silver > 0 && best <= targets.silver;
+    const bronzeHit = best > 0 && targets.bronze > 0 && best <= targets.bronze;
+
+    const headlineColor = result.medal === 'GOLD' ? '#f1e05a'
+      : result.medal === 'SILVER' ? '#c9d1d9'
+      : result.medal === 'BRONZE' ? '#d1864b'
+      : '#f0f6fc';
+    const headlineText = result.medal ? `${result.medal} MEDAL` : 'TIME ATTACK COMPLETE';
+
+    let pbBannerHtml = '';
+    if (result.isNewBest) {
+      pbBannerHtml = `
+        <span style="background: rgba(240, 136, 62, 0.2); border: 1px solid #f0883e; color: #ffab70; font-size: 11px; padding: 3px 8px; border-radius: 4px; font-weight: 800; letter-spacing: 0.05em;">
+          ★ NEW PERSONAL BEST
+        </span>`;
+    } else if (result.previousBest > 0 && best > 0) {
+      const gap = best - result.previousBest;
+      pbBannerHtml = `
+        <span style="background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); color: #c9d1d9; font-size: 11px; padding: 3px 8px; border-radius: 4px; font-weight: 800; letter-spacing: 0.05em;">
+          PERSONAL BEST ${RaceTimer.formatTime(result.previousBest)} (+${gap.toFixed(3)})
+        </span>`;
+    }
+
+    const medalChip = (label: string, time: number, color: string, achieved: boolean) => `
+      <div style="flex: 1; min-width: 132px; background: ${achieved ? color + '1f' : 'rgba(22, 27, 34, 0.7)'}; border: 1px solid ${achieved ? color : 'rgba(255, 255, 255, 0.1)'}; border-radius: 8px; padding: 9px 12px; text-align: left;">
+        <div style="font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: ${achieved ? color : '#8b949e'};">${achieved ? '✓ ' : ''}${label}</div>
+        <div style="font-family: monospace; font-size: 17px; font-weight: 800; color: ${achieved ? '#f0f6fc' : '#8b949e'};">≤ ${RaceTimer.formatTime(time)}</div>
+      </div>`;
+
+    const rowsHtml = result.laps.map((t, i) => {
+      const isBestLap = t === best;
+      const gap = t - best;
+      return `
+        <tr style="border-bottom: 1px solid rgba(255,255,255,0.06); ${isBestLap ? 'color: #f1e05a; font-weight: 800;' : 'color: #c9d1d9;'}">
+          <td style="padding: 8px 8px;">LAP ${i + 1}</td>
+          <td style="padding: 8px 8px;">${RaceTimer.formatTime(t)}</td>
+          <td style="padding: 8px 8px; text-align: right;">${isBestLap ? '★ BEST LAP' : `+${gap.toFixed(3)}`}</td>
+        </tr>`;
+    }).join('');
+
+    this.overlay.innerHTML = `
+      <div role="dialog" aria-modal="true" aria-labelledby="results-title" style="
+        background: #0f141c;
+        border: 1px solid rgba(88, 166, 255, 0.35);
+        border-radius: 14px;
+        width: 640px;
+        max-width: 94vw;
+        max-height: 92vh;
+        overflow-y: auto;
+        padding: 28px 32px;
+        box-shadow: 0 24px 72px rgba(0,0,0,0.85);
+        color: #f0f6fc;
+        text-align: center;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace;
+      ">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #8b949e;">
+          <span>${trackName} • TIME ATTACK • ${totalLaps} LAPS</span>
+          <span>${weather}</span>
+        </div>
+
+        <h1 id="results-title" style="font-size: 28px; font-weight: 900; letter-spacing: -0.02em; margin-bottom: 12px; color: ${headlineColor};">
+          ${headlineText}
+        </h1>
+
+        ${pbBannerHtml ? `<div style="display: flex; justify-content: center; gap: 8px; margin-bottom: 16px;">${pbBannerHtml}</div>` : ''}
+
+        <div style="display: flex; gap: 12px; margin-bottom: 14px;">
+          <div style="flex: 1.4; background: rgba(31, 111, 235, 0.12); border: 1px solid rgba(88, 166, 255, 0.3); border-radius: 10px; padding: 12px 16px;">
+            <div style="font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #8b949e;">Best Lap</div>
+            <div style="font-family: monospace; font-size: 30px; font-weight: 900; color: #58a6ff;">${RaceTimer.formatTime(best)}</div>
+          </div>
+          <div style="flex: 1; background: rgba(22, 27, 34, 0.7); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px 16px;">
+            <div style="font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #8b949e;">Total Time</div>
+            <div style="font-family: monospace; font-size: 22px; font-weight: 800; color: #f0f6fc; line-height: 38px;">${RaceTimer.formatTime(result.totalTime)}</div>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap;">
+          ${medalChip('Bronze', targets.bronze, '#d1864b', bronzeHit)}
+          ${medalChip('Silver', targets.silver, '#c9d1d9', silverHit)}
+          ${medalChip('Gold', targets.gold, '#f1e05a', goldHit)}
+        </div>
+
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13px; font-family: monospace;">
+          <thead>
+            <tr style="border-bottom: 1px solid rgba(255,255,255,0.12); color: #8b949e; text-align: left;">
+              <th style="padding: 7px 6px;">LAP</th>
+              <th style="padding: 7px 6px;">TIME</th>
+              <th style="padding: 7px 6px; text-align: right;">GAP</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || '<tr><td colspan="3" style="padding: 10px; color: #8b949e;">No completed laps</td></tr>'}
+          </tbody>
+        </table>
+
+        <div style="font-size: 11px; color: #8b949e; margin-bottom: 18px;">
+          Vehicle: <strong style="color: #fff;">${vehicleName}</strong>
+        </div>
+
+        <div style="display: flex; justify-content: center; gap: 10px; flex-wrap: wrap;">
+          <button id="btn-results-restart" style="
+            background: #1f6feb;
+            border: none;
+            color: #ffffff;
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            transition: background 0.15s;
+          ">Run Again</button>
+
+          ${hasReplay ? `
+            <button id="btn-results-replay" style="
+              background: rgba(163, 113, 247, 0.2);
+              border: 1px solid rgba(163, 113, 247, 0.5);
+              color: #d2a8ff;
+              padding: 10px 20px;
+              border-radius: 6px;
+              font-size: 12px;
+              font-weight: 800;
+              cursor: pointer;
+              text-transform: uppercase;
+              letter-spacing: 0.06em;
+              transition: all 0.15s;
+            ">Watch Replay</button>
+          ` : ''}
+
+          <button id="btn-results-track" style="
+            background: rgba(88, 166, 255, 0.15);
+            border: 1px solid rgba(88, 166, 255, 0.4);
+            color: #58a6ff;
+            padding: 10px 18px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            transition: all 0.15s;
+          ">Select Circuit</button>
+
+          <button id="btn-results-garage" style="
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            color: #c9d1d9;
+            padding: 10px 18px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            transition: all 0.15s;
+          ">Garage</button>
+        </div>
+      </div>
+    `;
+
+    this.overlay.style.display = 'flex';
+    this.isVisible = true;
+    const dialog = this.overlay.querySelector<HTMLElement>('[role="dialog"]');
+    this.focusTrap.activate(dialog ?? this.overlay, '#btn-results-restart');
+
+    this.overlay.querySelector('#btn-results-restart')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hide();
+      this.callbacks.onRaceAgain();
+    });
+    this.overlay.querySelector('#btn-results-replay')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hide();
+      this.callbacks.onWatchReplay();
+    });
+    this.overlay.querySelector('#btn-results-track')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hide();
+      this.callbacks.onSelectTrack();
+    });
     this.overlay.querySelector('#btn-results-garage')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.hide();

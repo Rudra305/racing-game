@@ -3,7 +3,7 @@ import { Time } from './Time';
 import { GameLoop } from './GameLoop';
 import { Renderer } from '../rendering/Renderer';
 import { SceneManager } from '../rendering/SceneManager';
-import { CameraManager } from '../rendering/CameraManager';
+import { CameraManager, CAMERA_MODE_LABELS, isCameraMode } from '../rendering/CameraManager';
 import { InputManager } from '../input/InputManager';
 import { Track } from '../tracks/Track';
 import { TrackManager } from '../tracks/TrackManager';
@@ -23,7 +23,7 @@ import { RaceManager } from '../game/race/RaceManager';
 import { RaceState } from '../game/race/RaceState';
 import { RaceEventType } from '../game/race/RaceEvents';
 import { AISystem } from '../game/ai/AISystem';
-import { AIDifficultyLevel, AIDifficultyPreference, DEFAULT_RACE_CONFIG } from '../game/race/RaceConfig';
+import { AIDifficultyLevel, AIDifficultyPreference, DEFAULT_RACE_CONFIG, RaceMode } from '../game/race/RaceConfig';
 import { GarageManager } from '../ui/garage/GarageManager';
 import { VehicleDefinition } from '../vehicles/VehicleDefinition';
 import { VehicleCustomization } from '../vehicles/VehicleCustomization';
@@ -33,6 +33,8 @@ import { WeatherManager } from '../environment/WeatherManager';
 import { WeatherType, WeatherProfile } from '../environment/WeatherTypes';
 import { RainSystem } from '../rendering/RainSystem';
 import { TireSpraySystem } from '../rendering/TireSpraySystem';
+import { TireEffectsSystem } from '../rendering/TireEffectsSystem';
+import { TimeAttackSystem } from '../game/timeattack/TimeAttackSystem';
 import { TrackSelectionModal } from '../ui/TrackSelectionModal';
 import { QualityManager, QualityProfile } from '../performance/QualityManager';
 import { ResultsModal } from '../ui/ResultsModal';
@@ -56,6 +58,8 @@ export class Game {
   private weatherManager!: WeatherManager;
   private rainSystem!: RainSystem;
   private tireSpraySystem!: TireSpraySystem;
+  private tireEffects!: TireEffectsSystem;
+  private timeAttack!: TimeAttackSystem;
   private trackManager!: TrackManager;
   private track!: Track;
   private trackDebugRenderer!: TrackDebugRenderer;
@@ -87,6 +91,8 @@ export class Game {
   private wallCollisionsThisRace: number = 0;
   private reducedMotionMediaQuery: MediaQueryList | null = null;
   private difficultyPreference: AIDifficultyPreference = 'AUTO';
+  private raceMode: RaceMode = 'RACE';
+  private raceAiCount: number = DEFAULT_RACE_CONFIG.aiCount;
   private trackSelectorReturnToGarage: boolean = false;
   // Reused per-step buffers so the physics/render hot paths do not allocate
   private readonly replayAiPhysics: VehiclePhysics[] = [];
@@ -123,6 +129,14 @@ export class Game {
     });
     this.sceneManager = new SceneManager();
     this.cameraManager = new CameraManager(GAME_CONFIG.camera);
+    try {
+      const savedCam = localStorage.getItem('racingGame.cameraMode');
+      if (isCameraMode(savedCam)) {
+        this.cameraManager.setMode(savedCam);
+      }
+    } catch {
+      // Storage unavailable: keep the default chase camera
+    }
     this.audioManager = new AudioManager();
 
     // 2a. Adaptive Quality System
@@ -151,6 +165,9 @@ export class Game {
 
     this.tireSpraySystem = new TireSpraySystem(400);
     this.sceneManager.add(this.tireSpraySystem.points);
+
+    this.tireEffects = new TireEffectsSystem();
+    this.sceneManager.add(this.tireEffects.group);
 
     // 3. Track Generation & Insertion via TrackManager
     this.trackManager = new TrackManager();
@@ -245,9 +262,20 @@ export class Game {
       }
     } catch {}
 
+    this.raceAiCount = initialAICount;
+    try {
+      const savedMode = localStorage.getItem('racingGame.raceMode');
+      if (savedMode === 'RACE' || savedMode === 'TIME_ATTACK') {
+        this.raceMode = savedMode;
+      }
+    } catch {
+      // Storage unavailable: default to the standard race
+    }
+
     this.raceManager = new RaceManager(this.track, {
+      mode: this.raceMode,
       laps: GAME_CONFIG.race.totalLaps,
-      aiCount: initialAICount,
+      aiCount: this.desiredAiCount,
       countdownDuration: 3.0,
       difficulty: initialDifficulty,
       allowRestart: true,
@@ -259,31 +287,22 @@ export class Game {
       this.audioManager.triggerCountdownBeep(data.isGo);
     });
 
-    this.raceManager.events.on(RaceEventType.LAP_COMPLETED, (data: { isPlayer: boolean }) => {
+    this.raceManager.events.on(RaceEventType.LAP_COMPLETED, (data: { isPlayer: boolean; lapTime: number }) => {
       if (data.isPlayer) {
         this.audioManager.triggerLapChime();
+        if (this.raceMode === 'TIME_ATTACK') {
+          this.timeAttack.onLapCompleted(data.lapTime, this.vehiclePhysics);
+        }
       }
     });
 
     this.raceManager.events.on(RaceEventType.RACE_FINISHED, () => {
-      this.audioManager.triggerRaceFinish();
-      this.replayRecorder.stopRecording(this.raceManager.timer.raceTime);
-      this.resultsModal.show({
-        results: this.raceManager.finishSystem.getResults(this.raceManager.positionManager),
-        trackId: this.track.definition.id,
-        vehicleId: this.vehicle.definition.id,
-        difficulty: this.raceManager.config.difficulty,
-        weather: this.weatherManager.activeProfile.type,
-        totalLaps: this.raceManager.config.laps,
-        wallCollisions: this.wallCollisionsThisRace,
-        trackDistanceMeters: this.track.sampler.totalLength * this.raceManager.config.laps,
-        hasReplay: this.replayRecorder.hasReplay
-      });
+      this.handleRaceFinished();
     });
 
     this.aiSystem = new AISystem(
       this.track,
-      initialAICount,
+      this.desiredAiCount,
       initialDifficulty,
       GAME_CONFIG.race.totalLaps,
       getCareerCircuit(this.track.definition.id)?.aiVehicles
@@ -306,6 +325,16 @@ export class Game {
       // Storage unavailable: keep default
     }
     this.rebuildRacingLineVisual();
+
+    // 7b. Time Attack ghost, live delta and medal system
+    this.timeAttack = new TimeAttackSystem();
+    this.sceneManager.add(this.timeAttack.container);
+    this.timeAttack.createGhost(this.vehicle.definition, this.vehicle.customization);
+    this.timeAttack.setTrack(
+      this.track.definition.id,
+      this.track.sampler.totalLength,
+      ProgressionManager.getInstance().getPersonalBest(this.track.definition.id)?.bestLap ?? 0
+    );
 
     // 8. UI, Settings & Telemetry
     this.hud = new HUD();
@@ -380,8 +409,18 @@ export class Game {
     // Phase 9 Multi-Track Selection Modal
     const trackOverlay = document.getElementById('track-selection-overlay') as HTMLElement;
     this.trackSelectionModal = new TrackSelectionModal(trackOverlay, {
-      onSelectTrack: (trackId) => {
+      onSelectTrack: (trackId, mode) => {
         this.trackSelectorReturnToGarage = false;
+        const modeChanged = mode !== this.raceMode;
+        if (modeChanged) {
+          this.applyRaceModePreference(mode);
+        }
+        if (modeChanged && trackId === this.track.definition.id) {
+          // Same circuit: just swap the field (or clear it) and restart the countdown
+          this.changeAICount(this.desiredAiCount, true);
+          canvas.focus();
+          return;
+        }
         this.switchTrack(trackId);
         this.settingsModal.setTrack(trackId);
         canvas.focus();
@@ -455,6 +494,7 @@ export class Game {
     });
 
     // 9. Start Race Countdown
+    this.timeAttack.reset(this.raceMode === 'TIME_ATTACK');
     this.raceManager.reset();
 
     // 10. Game Loop with Fixed Timestep
@@ -540,10 +580,22 @@ export class Game {
       this.aiSystem.setEnabled(false);
       // Discard stale one-shot presses so they cannot fire as soon as gameplay resumes
       this.inputManager.clearOneShotRequests();
+      this.cameraManager.lookBack = false;
       return;
     }
 
     // 4. In-race one-shot actions (only reachable during an unobstructed race)
+    if (this.inputManager.consumeCameraCycle()) {
+      const nextMode = this.cameraManager.cycleMode();
+      try {
+        localStorage.setItem('racingGame.cameraMode', nextMode);
+      } catch {
+        // Storage unavailable: the camera still switches for this session
+      }
+      this.hud.announce(`Camera: ${CAMERA_MODE_LABELS[nextMode]}`);
+    }
+    this.cameraManager.lookBack = this.inputManager.isLookBackHeld;
+
     if (this.inputManager.consumeToggleAudio()) {
       const isMuted = this.audioManager.toggleMute();
       this.hud.updateAudioButton(isMuted);
@@ -600,6 +652,9 @@ export class Game {
 
       // Physics Step (Player + AI + Inter-vehicle 2D Collisions at 60 Hz)
       this.physicsWorld.step(dt);
+
+      // Time Attack: trace the current lap, replay the ghost, refresh the live delta
+      this.timeAttack.update(dt, this.raceManager.timer.currentLapTime, this.vehiclePhysics);
 
       // Checkpoint & Lap Progression
       this.raceManager.updatePlayerProgression(this.vehiclePhysics.position, this.vehiclePhysics.trackDistance);
@@ -691,6 +746,7 @@ export class Game {
       }
     }
     this.tireSpraySystem.update(dt, this.activeVehicles, this.weatherManager.activeProfile.roadWetness);
+    this.tireEffects.update(dt, this.activeVehicles);
 
     // 2c. Update Reactive Web Audio Engine (including procedural rain, tire spray & thunder)
     const isRaceActive = !this.isPaused &&
@@ -719,7 +775,10 @@ export class Game {
     this.qualityManager.update(dt);
 
     // 5. Update HUD Telemetry (Throttled internally for text, per-frame for speed/RPM)
-    this.hud.update(dt, this.raceManager, this.vehiclePhysics, this.track.checkpoints.length);
+    this.hud.update(dt, this.raceManager, this.vehiclePhysics, this.track.checkpoints.length, {
+      delta: this.timeAttack.currentDelta,
+      referenceBest: this.timeAttack.referenceBest
+    });
 
     // 6. Handle Developer Debug Key Toggles (disabled while any UI is open)
     const uiOpen = this.isPaused ||
@@ -891,6 +950,69 @@ export class Game {
     return difficulty;
   }
 
+  /** AI count on the grid for the active mode: Time Attack runs solo. */
+  private get desiredAiCount(): number {
+    return this.raceMode === 'TIME_ATTACK' ? 0 : this.raceAiCount;
+  }
+
+  /** Stores the player's mode choice and updates the race configuration. */
+  private applyRaceModePreference(mode: RaceMode): void {
+    this.raceMode = mode;
+    try {
+      localStorage.setItem('racingGame.raceMode', mode);
+    } catch {
+      // Storage unavailable: the mode still applies for this session
+    }
+    this.raceManager.config.mode = mode;
+    this.raceManager.config.aiCount = this.desiredAiCount;
+    this.hud.announce(mode === 'TIME_ATTACK' ? 'Time Attack: solo laps with ghost' : 'Race mode: AI field restored');
+  }
+
+  private handleRaceFinished(): void {
+    this.audioManager.triggerRaceFinish();
+    this.replayRecorder.stopRecording(this.raceManager.timer.raceTime);
+    this.timeAttack.finishRun();
+    this.showCurrentResults();
+  }
+
+  private showCurrentResults(): void {
+    if (this.raceMode === 'TIME_ATTACK') {
+      this.showTimeAttackResults();
+      return;
+    }
+    this.resultsModal.show({
+      results: this.raceManager.finishSystem.getResults(this.raceManager.positionManager),
+      trackId: this.track.definition.id,
+      vehicleId: this.vehicle.definition.id,
+      difficulty: this.raceManager.config.difficulty,
+      weather: this.weatherManager.activeProfile.type,
+      totalLaps: this.raceManager.config.laps,
+      wallCollisions: this.wallCollisionsThisRace,
+      trackDistanceMeters: this.track.sampler.totalLength * this.raceManager.config.laps,
+      hasReplay: this.replayRecorder.hasReplay
+    });
+  }
+
+  private showTimeAttackResults(): void {
+    const lapManager = this.raceManager.playerLapManager;
+    const result = this.timeAttack.buildResult(
+      this.raceManager.timer.raceTime,
+      lapManager.lapTimes,
+      lapManager.bestLapTime
+    );
+    if (result.isNewBest && result.bestLap > 0) {
+      ProgressionManager.getInstance().recordPersonalBestLap(this.track.definition.id, result.bestLap);
+    }
+    this.resultsModal.showTimeAttack({
+      result,
+      trackId: this.track.definition.id,
+      vehicleId: this.vehicle.definition.id,
+      weather: this.weatherManager.activeProfile.type,
+      totalLaps: this.raceManager.config.laps,
+      hasReplay: this.replayRecorder.hasReplay
+    });
+  }
+
   /**
    * Restarts the current race with full grid respawn and countdown.
    */
@@ -914,6 +1036,8 @@ export class Game {
     this.aiSystem.syncVisuals();
 
     this.cameraManager.resetToVehicle(this.vehiclePhysics.position, this.vehiclePhysics.heading);
+    this.tireEffects.clear();
+    this.timeAttack.reset(this.raceMode === 'TIME_ATTACK');
     this.hud.reset();
     this.raceManager.reset();
   }
@@ -948,7 +1072,17 @@ export class Game {
   /**
    * Changes the number of AI opponents on the grid.
    */
-  private changeAICount(count: number): void {
+  private changeAICount(count: number, force: boolean = false): void {
+    // While in Time Attack the field stays empty; remember the preference for Race mode
+    if (this.raceMode === 'TIME_ATTACK' && !force) {
+      this.raceAiCount = count;
+      return;
+    }
+    if (this.raceMode === 'RACE') {
+      this.raceAiCount = count;
+    }
+    const fieldCount = this.raceMode === 'TIME_ATTACK' ? 0 : count;
+
     // 1. Remove current AI from scene and physicsWorld
     for (const opp of this.aiSystem.opponents) {
       this.sceneManager.scene.remove(opp.vehicle.group);
@@ -960,10 +1094,10 @@ export class Game {
     this.raceManager.positionManager.clearAIParticipants();
 
     // 3. Create new AI roster
-    this.raceManager.config.aiCount = count;
+    this.raceManager.config.aiCount = fieldCount;
     this.aiSystem = new AISystem(
       this.track,
-      count,
+      fieldCount,
       this.raceManager.config.difficulty,
       this.raceManager.config.laps,
       getCareerCircuit(this.track.definition.id)?.aiVehicles
@@ -1048,9 +1182,15 @@ export class Game {
 
     // 8. Rebind RaceManager to new track & clear stale AI participants
     this.raceManager.setTrack(this.track);
+    this.timeAttack.setTrack(
+      this.track.definition.id,
+      this.track.sampler.totalLength,
+      ProgressionManager.getInstance().getPersonalBest(this.track.definition.id)?.bestLap ?? 0
+    );
 
     // 9. Rebuild AI System for new track (career tier + stage-matched AI grid)
-    const aiCount = this.raceManager.config.aiCount;
+    const aiCount = this.desiredAiCount;
+    this.raceManager.config.aiCount = aiCount;
     const trackDifficulty = this.getEffectiveDifficulty(trackId);
     this.raceManager.config.difficulty = trackDifficulty;
     this.aiSystem = new AISystem(
@@ -1073,6 +1213,7 @@ export class Game {
 
     // 10. Reset race state & start countdown
     this.applyQualityProfile(this.qualityManager.currentProfile);
+    this.tireEffects.clear();
     this.hud.reset();
     this.restartRace();
 
@@ -1166,6 +1307,9 @@ export class Game {
     this.renderer.destroy();
     this.rainSystem.dispose();
     this.tireSpraySystem.dispose();
+    this.tireEffects.dispose();
+    this.sceneManager.scene.remove(this.timeAttack.container);
+    this.timeAttack.dispose();
     this.environmentManager.dispose();
     this.assetManager.dispose();
     if (this.racingLineVisual) {
@@ -1197,17 +1341,7 @@ export class Game {
     this.replayUI.hide();
     this.hud.setVisible(true);
     if (this.raceManager.state === RaceState.FINISHED || this.raceManager.state === RaceState.RESULTS) {
-      this.resultsModal.show({
-        results: this.raceManager.finishSystem.getResults(this.raceManager.positionManager),
-        trackId: this.track.definition.id,
-        vehicleId: this.vehicle.definition.id,
-        difficulty: this.raceManager.config.difficulty,
-        weather: this.weatherManager.activeProfile.type,
-        totalLaps: this.raceManager.config.laps,
-        wallCollisions: this.wallCollisionsThisRace,
-        trackDistanceMeters: this.track.sampler.totalLength * this.raceManager.config.laps,
-        hasReplay: this.replayRecorder.hasReplay
-      });
+      this.showCurrentResults();
     }
   }
 
@@ -1257,7 +1391,7 @@ export class Game {
     if (this.pauseOverlay.visible) {
       this.pauseOverlay.hide();
     }
-    this.trackSelectionModal.open(this.track.definition.id);
+    this.trackSelectionModal.open(this.track.definition.id, this.raceMode);
   }
 
   public closeTrackSelector(): void {
@@ -1278,6 +1412,7 @@ export class Game {
       this.audioManager.triggerGearShift(isUpshift);
     };
     this.vehicle.setDefinition(def, cust);
+    this.timeAttack?.createGhost(def, cust);
     this.cameraManager.resetToVehicle(this.vehiclePhysics.position, this.vehiclePhysics.heading);
     this.audioManager.setVehicleProfile(def.id);
   }
