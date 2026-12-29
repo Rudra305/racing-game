@@ -23,7 +23,7 @@ export interface AIDifficultyProfile {
 
 export const AI_DIFFICULTY_PROFILES: Record<AIDifficultyLevel, AIDifficultyProfile> = {
   [AIDifficultyLevel.EASY]: {
-    targetSpeedFactor: 1.0,
+    targetSpeedFactor: 0.94,
     maxSpeedCapMs: 999.0,
     brakingAggression: 0.72,
     brakingDistanceMultiplier: 1.25,
@@ -43,7 +43,7 @@ export const AI_DIFFICULTY_PROFILES: Record<AIDifficultyLevel, AIDifficultyProfi
     errorIntensity: 0.25
   },
   [AIDifficultyLevel.NORMAL]: {
-    targetSpeedFactor: 1.0,
+    targetSpeedFactor: 0.97,
     maxSpeedCapMs: 999.0,
     brakingAggression: 0.88,
     brakingDistanceMultiplier: 1.10,
@@ -63,7 +63,7 @@ export const AI_DIFFICULTY_PROFILES: Record<AIDifficultyLevel, AIDifficultyProfi
     errorIntensity: 0.15
   },
   [AIDifficultyLevel.HARD]: {
-    targetSpeedFactor: 1.0,
+    targetSpeedFactor: 0.988,
     maxSpeedCapMs: 999.0,
     brakingAggression: 0.98,
     brakingDistanceMultiplier: 1.00,

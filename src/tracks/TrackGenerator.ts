@@ -285,33 +285,37 @@ export class TrackGenerator {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geo.setIndex(indices);
 
-    // Procedural Checkered Canvas Texture
-    const canvas = document.createElement('canvas');
-    canvas.width = 128;
-    canvas.height = 32;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 128, 32);
-      ctx.fillStyle = '#111318';
-      for (let r = 0; r < 2; r++) {
-        for (let c = 0; c < 8; c++) {
-          if ((r + c) % 2 === 0) {
-            ctx.fillRect(c * 16, r * 16, 16, 16);
+    // Procedural Checkered Canvas Texture (skipped when running headless in tests)
+    let tex: THREE.CanvasTexture | null = null;
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 32;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, 128, 32);
+        ctx.fillStyle = '#111318';
+        for (let r = 0; r < 2; r++) {
+          for (let c = 0; c < 8; c++) {
+            if ((r + c) % 2 === 0) {
+              ctx.fillRect(c * 16, r * 16, 16, 16);
+            }
           }
         }
       }
+
+      tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
     }
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-
     const mat = new THREE.MeshStandardMaterial({
-      map: tex,
+      color: tex ? 0xffffff : 0xe6edf3,
       roughness: 0.5,
       metalness: 0.1,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
+      ...(tex ? { map: tex } : {})
     });
 
     const mesh = new THREE.Mesh(geo, mat);

@@ -81,6 +81,13 @@ export class TireSystem {
     const baseWeight = cfg.mass * 9.81;
     const effectiveNormalLoad = Math.max(fzTotal, baseWeight);
 
+    // Surface-limited drive traction (uses dynamic load: downforce + weight transfer + surface grip)
+    const muTraction = (cfg.handling.baseGrip / 26.0) * 1.18;
+    const drivenRatio =
+      cfg.transmission.driveType === 'RWD' ? 0.65 : cfg.transmission.driveType === 'FWD' ? 0.45 : 1.0;
+    const maxDriveTraction = effectiveNormalLoad * muTraction * drivenRatio * surfaceGrip;
+    driveForce = Math.min(driveForce, maxDriveTraction);
+
     // Friction coefficient scaled with vehicle handling grip tier
     const muBraking = (cfg.handling.baseGrip / 26.0) * 1.15;
     const maxBrakingTraction = effectiveNormalLoad * muBraking * surfaceGrip;
@@ -91,7 +98,7 @@ export class TireSystem {
     }
 
     // 4. Lateral Grip & Cornering Stiffness
-    let frontGripFactor = cfg.handling.baseGrip * surfaceGrip;
+    const frontGripFactor = cfg.handling.baseGrip * surfaceGrip;
     let rearGripFactor = cfg.handling.baseGrip * surfaceGrip;
 
     // Handbrake: dramatically reduces rear lateral grip to provoke controlled oversteer

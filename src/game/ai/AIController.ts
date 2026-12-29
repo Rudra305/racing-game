@@ -5,8 +5,25 @@ import { AISpeedController } from './AISpeedController';
 import { AIRecovery } from './AIRecovery';
 import { AICollisionAvoidance, NearbyVehicleInfo } from './AICollisionAvoidance';
 import { AIDifficultyProfile } from './AIDifficulty';
+import { computeSpeedEnvelope, sampleSpeedEnvelope } from './AISpeedProfile';
 import { VehiclePhysics } from '../../physics/VehiclePhysics';
 import { TrackSampler } from '../../tracks/TrackSampler';
+import { VehicleConfig } from '../../vehicles/VehicleConfig';
+
+export interface AIDriverTraits {
+  /** Corner-speed capability relative to the base envelope (0.90 – 1.02). */
+  pace: number;
+  /** Willingness to commit to passes and run side-by-side (0 – 1). */
+  aggression: number;
+  /** How rarely the driver makes mistakes; 1 = metronome (0 – 1). */
+  consistency: number;
+}
+
+export const DEFAULT_DRIVER_TRAITS: AIDriverTraits = {
+  pace: 0.98,
+  aggression: 0.6,
+  consistency: 0.85
+};
 
 export class AIController {
   private targeting: AITargeting = new AITargeting();
@@ -17,12 +34,20 @@ export class AIController {
 
   // Driver personalized line preference
   public driverLineOffset: number = 0;
+  public traits: AIDriverTraits;
+
+  // Cached vehicle-specific cornering envelope for the active racing line
+  private speedEnvelope: Float32Array | null = null;
+  private envelopeLine: AIRacingLine | null = null;
+  private envelopeConfig: VehicleConfig | null = null;
+
   private isEnabled: boolean = false;
   private errorTimer: number = 0;
   private currentError: number = 0;
 
-  constructor(lineOffset: number = 0) {
+  constructor(lineOffset: number = 0, traits: Partial<AIDriverTraits> = {}) {
     this.driverLineOffset = lineOffset;
+    this.traits = { ...DEFAULT_DRIVER_TRAITS, ...traits };
   }
 
   public setEnabled(enabled: boolean): void {
@@ -38,6 +63,32 @@ export class AIController {
     this.currentError = 0;
   }
 
+  private ensureSpeedEnvelope(racingLine: AIRacingLine, config: VehicleConfig): Float32Array {
+    if (!this.speedEnvelope || this.envelopeLine !== racingLine || this.envelopeConfig !== config) {
+      const curvatures = new Float64Array(racingLine.points.length);
+      for (let i = 0; i < racingLine.points.length; i++) {
+        curvatures[i] = racingLine.points[i].curvature;
+      }
+      this.speedEnvelope = computeSpeedEnvelope(curvatures, config, racingLine.totalLength);
+      this.envelopeLine = racingLine;
+      this.envelopeConfig = config;
+    }
+    return this.speedEnvelope;
+  }
+
+  /**
+   * Commands a normalized steering value through the direct rack-angle path so the
+   * AI is not reshaped by the human input deadzone / cubic curve / rack smoothing.
+   * The speed taper mirrors SteeringSystem so high-speed authority stays progressive.
+   */
+  private applySteering(physics: VehiclePhysics, steerCommand: number): void {
+    const speedKmH = Math.abs(physics.forwardSpeed) * 3.6;
+    const speedAboveBase = Math.max(0, (speedKmH - 30.0) / 120.0);
+    const speedTaper = Math.max(0.28, 1.0 / (1.0 + speedAboveBase * 1.35));
+    const maxAngle = physics.config.handling.maxSteerAngle;
+    physics.setDirectSteerAngle(steerCommand * speedTaper * maxAngle);
+  }
+
   /**
    * Evaluates AI decisions and sets throttle, brake, steer inputs on the vehicle physics.
    */
@@ -51,23 +102,26 @@ export class AIController {
     selfVehicleIndex?: number
   ): void {
     if (!this.isEnabled) {
+      physics.setDirectSteerAngle(null);
       physics.setInputs(0, 0, 0, false);
       return;
     }
 
-    // 1. Check recovery state
-    const recoveryResult = this.recovery.update(physics, sampler, dt);
+    // 1. Check recovery state (driver reaction speed scales how quickly recovery resolves)
+    const recoveryResult = this.recovery.update(physics, sampler, profile.recoverySpeed, dt);
     if (recoveryResult.isRecovering) {
+      this.applySteering(physics, recoveryResult.steer);
       physics.setInputs(
         recoveryResult.throttle,
         recoveryResult.brake,
-        recoveryResult.steer,
+        0,
         false
       );
       return;
     }
 
     // 2. Collision avoidance with road boundary protection
+    const overtakeAggression = Math.min(1.0, profile.overtakeAggression * (0.65 + 0.7 * this.traits.aggression));
     const avoidanceOut = this.avoidance.computeAvoidance(
       physics.position,
       physics.trackDistance,
@@ -75,17 +129,19 @@ export class AIController {
       physics.trackHalfWidth,
       sampler.totalLength,
       nearbyVehicles,
-      profile.overtakeAggression,
+      overtakeAggression,
       dt,
       selfVehicleIndex
     );
 
-    // 3. Subtle human variance error model (active on easier difficulties)
+    // 3. Subtle human variance error model (more consistent drivers make fewer mistakes)
+    const errorProbability = profile.errorProbability * (1.6 - this.traits.consistency);
+    const errorIntensity = profile.errorIntensity * (1.6 - this.traits.consistency);
     this.errorTimer += dt;
     if (this.errorTimer > 1.2) {
       this.errorTimer = 0;
-      if (Math.random() < profile.errorProbability) {
-        this.currentError = (Math.random() * 2.0 - 1.0) * profile.errorIntensity;
+      if (errorProbability > 0 && Math.random() < errorProbability) {
+        this.currentError = (Math.random() * 2.0 - 1.0) * errorIntensity;
       } else {
         this.currentError *= 0.5;
       }
@@ -123,20 +179,20 @@ export class AIController {
       dt
     );
 
-    // 6. Dynamic speed control along racing line scaled with vehicle's actual grip physics
-    const localPoint = racingLine.getPointAtDistance(physics.trackDistance);
-    const carGripRatio = (physics.config.handling?.baseGrip ?? 28.0) / 28.0;
-    let envelopeSpeed = localPoint.targetSpeed * Math.sqrt(carGripRatio);
+    // 6. Dynamic speed control from this car's own physics-based cornering envelope
+    const envelope = this.ensureSpeedEnvelope(racingLine, physics.config);
+    let envelopeSpeed = sampleSpeedEnvelope(envelope, physics.trackDistance, racingLine.totalLength);
 
     // Driver skill braking anticipation:
     // Earlier braking anticipation on easier difficulties; threshold braking on Hard/Expert
     if (profile.brakingDistanceMultiplier > 1.0) {
       const marginDist = Math.min(24.0, Math.abs(physics.forwardSpeed) * 0.45 * (profile.brakingDistanceMultiplier - 1.0));
-      const lookaheadPoint = racingLine.getPointAtDistance(physics.trackDistance + marginDist);
-      envelopeSpeed = Math.min(envelopeSpeed, lookaheadPoint.targetSpeed * Math.sqrt(carGripRatio));
+      const lookaheadSpeed = sampleSpeedEnvelope(envelope, physics.trackDistance + marginDist, racingLine.totalLength);
+      envelopeSpeed = Math.min(envelopeSpeed, lookaheadSpeed);
     }
 
-    const targetSpeed = envelopeSpeed * profile.targetSpeedFactor * avoidanceOut.speedMultiplier;
+    const targetSpeed =
+      envelopeSpeed * profile.targetSpeedFactor * this.traits.pace * avoidanceOut.speedMultiplier;
 
     const speedControls = this.speedController.computeControls(
       physics.forwardSpeed,
@@ -156,10 +212,11 @@ export class AIController {
     }
 
     // 8. Set inputs directly on existing VehiclePhysics
+    this.applySteering(physics, steer);
     physics.setInputs(
       finalThrottle,
       speedControls.brake,
-      steer,
+      0,
       false
     );
   }

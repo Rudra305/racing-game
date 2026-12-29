@@ -65,6 +65,8 @@ export class VehiclePhysics {
   private brakeInput: number = 0;
   private steerInput: number = 0;
   private handbrakeInput: boolean = false;
+  // When set (AI drivers), bypasses the human steering curve / filters and commands the rack angle directly
+  private directSteerAngle: number | null = null;
 
   // 3D Terrain & Road State
   public groundElevation: number = 0;
@@ -149,6 +151,7 @@ export class VehiclePhysics {
     this.suspensionSystem.reset();
     this.tireSystem.reset();
     this.surfaceSystem.reset();
+    this.directSteerAngle = null;
 
     this.setInputs(0, 0, 0, false);
   }
@@ -158,6 +161,15 @@ export class VehiclePhysics {
     this.brakeInput = Math.max(0, Math.min(1, brake));
     this.steerInput = Math.max(-1, Math.min(1, steer));
     this.handbrakeInput = handbrake;
+  }
+
+  /**
+   * AI drivers command the steering rack angle (radians) directly, bypassing the
+   * human input deadzone / response curve / rack smoothing. Pass null to restore
+   * normal player-style input processing.
+   */
+  public setDirectSteerAngle(angleRadians: number | null): void {
+    this.directSteerAngle = angleRadians;
   }
 
   public setTrackMetrics(lateralDist: number, halfWidth: number): void {
@@ -215,22 +227,29 @@ export class VehiclePhysics {
     }
 
     // 3. Steering Pipeline
-    const steerAngle = this.steeringSystem.update(dt, this.steerInput, speedKmH, this.lateralSpeed);
+    let steerAngle: number;
+    if (this.directSteerAngle !== null) {
+      steerAngle = Math.max(-cfg.handling.maxSteerAngle, Math.min(cfg.handling.maxSteerAngle, this.directSteerAngle));
+      this.steeringSystem.currentSteerAngle = steerAngle;
+      this.steeringSystem.telemetry.finalSteeringAngle = steerAngle;
+    } else {
+      steerAngle = this.steeringSystem.update(dt, this.steerInput, speedKmH, this.lateralSpeed);
+    }
 
     // 4. Drivetrain & Engine Force
     let effectiveThrottle = this.throttleInput;
+    let effectiveBrakeInput = this.brakeInput;
     if (this.drivetrain.currentGear === -1) {
-      // In reverse, brake pedal acts as reverse throttle
+      // In reverse, brake pedal acts as reverse throttle and throttle acts as brake
       effectiveThrottle = this.brakeInput;
+      effectiveBrakeInput = this.throttleInput;
     }
+    // Loose surfaces reduce usable acceleration and braking modulation
+    effectiveThrottle = Math.min(1.0, effectiveThrottle * surfaceProps.accelerationModifier);
+    effectiveBrakeInput = Math.min(1.0, effectiveBrakeInput * surfaceProps.brakingModifier);
     const requestedDriveForce = this.drivetrain.update(dt, effectiveThrottle, this.forwardSpeed);
 
     // 5. Tire Forces (Longitudinal & Lateral Friction Ellipse)
-    let effectiveBrakeInput = this.brakeInput;
-    if (this.drivetrain.currentGear === -1) {
-      // In reverse, throttle pedal acts as brake
-      effectiveBrakeInput = this.throttleInput;
-    }
 
     const tireForces = this.tireSystem.calculateTireForces(
       dt,
@@ -282,6 +301,14 @@ export class VehiclePhysics {
       this.acceleration = 0;
     }
 
+    // Lateral grip capability from total vertical load (weight + downforce + transfer)
+    const wheels = this.suspensionSystem.wheels;
+    const totalNormalLoad = wheels[0].normalForce + wheels[1].normalForce + wheels[2].normalForce + wheels[3].normalForce;
+    const maxLatAccel = (totalNormalLoad * 1.18 * surfaceProps.grip) / cfg.mass;
+    const yawSpeed = Math.max(1.0, Math.abs(this.forwardSpeed));
+    // Yaw rate the tires can fully hold at the current speed
+    const gripYawRate = maxLatAccel / yawSpeed;
+
     // 8. Lateral Motion & Yaw Kinematics
     if (Math.abs(this.forwardSpeed) > 0.08) {
       const wheelBase = cfg.dimensions.wheelBase;
@@ -290,7 +317,13 @@ export class VehiclePhysics {
 
       // Blend kinematic turn with tire drift slip for high speed stability
       const driftBlend = Math.min(1.0, this.tireSystem.driftAngle / 25.0);
-      const targetYawRate = kinematicYawRate * (1.0 - driftBlend * 0.4) + (this.handbrakeInput ? kinematicYawRate * 1.5 : 0);
+      let targetYawRate = kinematicYawRate * (1.0 - driftBlend * 0.4) + (this.handbrakeInput ? kinematicYawRate * 1.5 : 0);
+
+      // Tire grip ceiling: a small allowance past the grip-limited yaw rate keeps turn-in crisp,
+      // while the handbrake deliberately unlocks extra rotation to initiate a drift.
+      const gripAllowance = (this.handbrakeInput ? 2.0 : 1.3) + driftBlend * 0.5;
+      const maxYawRate = gripYawRate * gripAllowance;
+      targetYawRate = Math.max(-maxYawRate, Math.min(maxYawRate, targetYawRate));
 
       this.yawRate += (targetYawRate - this.yawRate) * Math.min(1.0, 16.0 * dt);
       this.heading += this.yawRate * dt;
@@ -302,15 +335,23 @@ export class VehiclePhysics {
       this.yawRate = 0;
     }
 
-    // Lateral acceleration & damping
+    // Lateral tire force
     const netLatForce = tireForces.lateralForce;
     const latAccel = netLatForce / cfg.mass;
     this.lateralSpeed += latAccel * dt;
     this.lateralG = (this.yawRate * this.forwardSpeed) / 9.81;
 
-    // Lateral drift velocity decays based on tire grip
-    const latDecay = Math.exp(-cfg.handling.baseGrip * surfaceProps.grip * (this.handbrakeInput ? 0.35 : 0.85) * dt);
-    this.lateralSpeed *= latDecay;
+    // Inertial slide coupling: the velocity vector resists rotating with the body. Any yaw
+    // beyond what the tires can hold turns into outward slip (understeer, or oversteer when
+    // the handbrake unlocks the rear), instead of magically rotating the car's momentum.
+    const excessYaw = Math.max(0, Math.abs(this.yawRate) - gripYawRate);
+    if (excessYaw > 0) {
+      this.lateralSpeed -= Math.sign(this.yawRate) * excessYaw * Math.abs(this.forwardSpeed) * dt;
+    }
+
+    // Tire scrub damps the slide; a locked rear (handbrake) lets it carry much further
+    const scrubRate = (this.handbrakeInput ? 0.75 : 3.0) * (cfg.handling.baseGrip / 26.0) * surfaceProps.grip;
+    this.lateralSpeed *= Math.exp(-scrubRate * dt);
 
     // 9. Suspension Dynamics & Weight Transfer
     this.suspensionSystem.update(
@@ -405,25 +446,83 @@ export class VehiclePhysics {
   }
 
   /**
-   * Collision response with track boundaries.
-   * Damps momentum cleanly and nudges out of penetration.
+   * Collision response with a track barrier.
+   * @param normal Inward unit normal of the barrier (pointing back toward the track)
+   * @param penetration Penetration depth beyond the barrier contact plane
+   * @returns Impact severity in m/s (normal closing speed), 0 if only resting contact
    */
-  public applyCollisionImpulse(normal: THREE.Vector3, penetration: number): void {
-    // Eject vehicle out of barrier penetration
-    const safePen = Math.min(0.35, Math.max(0.02, penetration));
-    this.position.x += normal.x * (safePen + 0.04);
-    this.position.z += normal.z * (safePen + 0.04);
+  public applyCollisionImpulse(normal: THREE.Vector3, penetration: number): number {
+    // 1. Eject vehicle out of barrier penetration
+    const ejection = Math.min(0.65, Math.max(0.02, penetration) + 0.035);
+    this.position.x += normal.x * ejection;
+    this.position.z += normal.z * ejection;
 
-    const speed = Math.abs(this.forwardSpeed);
-    if (speed < 12.0) {
-      // Low-speed bump: elastic rebound
-      this.forwardSpeed *= 0.75;
-      this.lateralSpeed *= 0.5;
-    } else {
-      // High-speed collision: damp momentum cleanly
-      this.forwardSpeed *= 0.65;
-      this.lateralSpeed *= 0.4;
+    const sinH = Math.sin(this.heading);
+    const cosH = Math.cos(this.heading);
+
+    // World-space velocity from local components: forward = (sin, cos), right = (cos, -sin)
+    let vx = this.forwardSpeed * sinH + this.lateralSpeed * cosH;
+    let vz = this.forwardSpeed * cosH - this.lateralSpeed * sinH;
+
+    // 2. Normal impact response (only when moving into the barrier)
+    const vn = vx * normal.x + vz * normal.z;
+    let severity = 0;
+    if (vn < 0) {
+      severity = -vn;
+      // Small restitution: a hard hit bounces slightly, a gentle nudge barely rebounds
+      const restitution = severity > 5.0 ? 0.22 : 0.06;
+      vx += normal.x * (1.0 + restitution) * severity;
+      vz += normal.z * (1.0 + restitution) * severity;
+
+      // Tangential friction: scrapes scrub speed in proportion to how hard the car hit
+      const tx = -normal.z;
+      const tz = normal.x;
+      const vt = vx * tx + vz * tz;
+      const scrub = Math.min(0.45, 0.03 + severity * 0.022);
+      const vtAfter = vt * (1.0 - scrub);
+      const vnAfter = vx * normal.x + vz * normal.z;
+      vx = normal.x * vnAfter + tx * vtAfter;
+      vz = normal.z * vnAfter + tz * vtAfter;
     }
+
+    // Back to local frame
+    this.forwardSpeed = vx * sinH + vz * cosH;
+    this.lateralSpeed = vx * cosH - vz * sinH;
+
+    // 3. Scraping the wall nudges the nose parallel to the barrier and damps spin
+    if (severity > 0.5) {
+      let dirX = -normal.z;
+      let dirZ = normal.x;
+      if (dirX * sinH + dirZ * cosH < 0) {
+        dirX = -dirX;
+        dirZ = -dirZ;
+      }
+      const wallHeading = Math.atan2(dirX, dirZ);
+      let dH = wallHeading - this.heading;
+      while (dH > Math.PI) dH -= Math.PI * 2;
+      while (dH < -Math.PI) dH += Math.PI * 2;
+      this.heading += dH * Math.min(0.35, 0.04 + severity * 0.02);
+      this.yawRate *= 0.55;
+    }
+
+    return severity;
+  }
+
+  /**
+   * Adds a world-space velocity delta (m/s) to the vehicle, converted into its local frame.
+   */
+  public applyWorldVelocityDelta(dvx: number, dvz: number): void {
+    const sinH = Math.sin(this.heading);
+    const cosH = Math.cos(this.heading);
+    this.forwardSpeed += dvx * sinH + dvz * cosH;
+    this.lateralSpeed += dvx * cosH - dvz * sinH;
+  }
+
+  /**
+   * Adds a yaw-rate impulse (rad/s), clamped to keep collisions stable.
+   */
+  public addYawRate(delta: number): void {
+    this.yawRate = Math.max(-4.0, Math.min(4.0, this.yawRate + delta));
   }
 
   /**

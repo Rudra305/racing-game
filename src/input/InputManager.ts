@@ -13,6 +13,7 @@ export interface InputActions {
   toggleGarageRequested: boolean;
   toggleTrackSelectRequested: boolean;
   toggleAudioRequested: boolean;
+  toggleRacingLineRequested: boolean;
   jumpRequested: boolean;
   pauseRequested: boolean;
 }
@@ -48,6 +49,7 @@ export class InputManager {
     toggleGarageRequested: false,
     toggleTrackSelectRequested: false,
     toggleAudioRequested: false,
+    toggleRacingLineRequested: false,
     jumpRequested: false,
     pauseRequested: false
   };
@@ -144,6 +146,7 @@ export class InputManager {
     this.actions.toggleGarageRequested = false;
     this.actions.toggleTrackSelectRequested = false;
     this.actions.toggleAudioRequested = false;
+    this.actions.toggleRacingLineRequested = false;
     this.actions.jumpRequested = false;
     this.actions.pauseRequested = false;
   }
@@ -227,6 +230,10 @@ export class InputManager {
       // Audio Mute toggle: M
       if (code === 'KeyM' || key === 'm') {
         this.actions.toggleAudioRequested = true;
+      }
+      // Racing line overlay toggle: L
+      if (code === 'KeyL' || key === 'l') {
+        this.actions.toggleRacingLineRequested = true;
       }
       // Developer Jump test: J
       if (code === 'KeyJ' || key === 'j') {
@@ -526,6 +533,12 @@ export class InputManager {
   public consumeToggleAudio(): boolean {
     const res = this.actions.toggleAudioRequested;
     this.actions.toggleAudioRequested = false;
+    return res;
+  }
+
+  public consumeToggleRacingLine(): boolean {
+    const res = this.actions.toggleRacingLineRequested;
+    this.actions.toggleRacingLineRequested = false;
     return res;
   }
 

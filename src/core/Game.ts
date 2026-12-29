@@ -8,6 +8,7 @@ import { InputManager } from '../input/InputManager';
 import { Track } from '../tracks/Track';
 import { TrackManager } from '../tracks/TrackManager';
 import { TrackDebugRenderer } from '../debug/TrackDebugRenderer';
+import { RacingLineVisual } from '../rendering/RacingLineVisual';
 import { Vehicle } from '../vehicles/Vehicle';
 import { VehicleController } from '../vehicles/VehicleController';
 import { VehiclePhysics } from '../physics/VehiclePhysics';
@@ -57,6 +58,8 @@ export class Game {
   private trackManager!: TrackManager;
   private track!: Track;
   private trackDebugRenderer!: TrackDebugRenderer;
+  private racingLineVisual: RacingLineVisual | null = null;
+  private showRacingLine: boolean = true;
   private environmentManager!: EnvironmentManager;
   private vehicle!: Vehicle;
   private vehiclePhysics!: VehiclePhysics;
@@ -206,9 +209,9 @@ export class Game {
     this.vehicleController = new VehicleController(this.inputManager, this.vehiclePhysics);
 
     // 5. Physics World with Camera Impact Callback & Audio Feedback
-    this.physicsWorld = new PhysicsWorld(this.track, this.vehiclePhysics, (penetration: number) => {
-      this.cameraManager.addShake(Math.min(0.8, penetration * 0.9));
-      this.audioManager.triggerImpact(penetration);
+    this.physicsWorld = new PhysicsWorld(this.track, this.vehiclePhysics, (severity: number) => {
+      this.cameraManager.addShake(Math.min(0.85, severity * 0.75));
+      this.audioManager.triggerImpact(severity);
       this.wallCollisionsThisRace++;
     });
 
@@ -278,6 +281,15 @@ export class Game {
       this.physicsWorld.addAIVehicle(opp.physics);
     }
     this.aiSystem.syncVisuals();
+
+    // On-road optimal path overlay (toggle with L, shown by default, persisted)
+    try {
+      const savedLine = localStorage.getItem('racingGame.racingLine');
+      if (savedLine !== null) this.showRacingLine = savedLine !== '0';
+    } catch {
+      // Storage unavailable: keep default
+    }
+    this.rebuildRacingLineVisual();
 
     // 8. UI, Settings & Telemetry
     this.hud = new HUD();
@@ -515,6 +527,17 @@ export class Game {
       this.hud.announce(isMuted ? 'Audio muted' : 'Audio on');
     }
 
+    if (this.inputManager.consumeToggleRacingLine()) {
+      this.showRacingLine = !this.showRacingLine;
+      this.racingLineVisual?.setVisible(this.showRacingLine);
+      try {
+        localStorage.setItem('racingGame.racingLine', this.showRacingLine ? '1' : '0');
+      } catch {
+        // Storage unavailable: toggle still works for this session
+      }
+      this.hud.announce(this.showRacingLine ? 'Racing line on' : 'Racing line off');
+    }
+
     if (this.inputManager.consumeJump()) {
       this.vehiclePhysics.triggerJump(5.2);
       this.cameraManager.addShake(0.3);
@@ -614,6 +637,7 @@ export class Game {
     // 1. Synchronize Visual Vehicle Meshes with Interpolated Physics States
     this.vehicle.syncWithPhysics(this.vehiclePhysics, alpha);
     this.aiSystem.syncVisuals(alpha);
+    this.racingLineVisual?.update(dt);
 
     // 2. Update Camera Follow using Smooth Visual Interpolated Position & Heading
     const groundInfo = this.track.queryGroundElevation(this.cameraManager.camera.position, true);
@@ -889,7 +913,23 @@ export class Game {
       this.physicsWorld.addAIVehicle(opp.physics);
     }
     this.aiSystem.syncVisuals();
+    this.rebuildRacingLineVisual();
     this.restartRace();
+  }
+
+  /**
+   * Builds (or rebuilds) the on-road racing line overlay for the current AI racing line.
+   */
+  private rebuildRacingLineVisual(): void {
+    if (this.racingLineVisual) {
+      this.sceneManager.scene.remove(this.racingLineVisual.mesh);
+      this.racingLineVisual.dispose();
+      this.racingLineVisual = null;
+    }
+    const visual = new RacingLineVisual(this.aiSystem.racingLine);
+    visual.setVisible(this.showRacingLine);
+    this.racingLineVisual = visual;
+    this.sceneManager.add(visual.mesh);
   }
 
   /**
@@ -957,6 +997,7 @@ export class Game {
       this.physicsWorld.addAIVehicle(opp.physics);
     }
     this.aiSystem.syncVisuals();
+    this.rebuildRacingLineVisual();
 
     // 10. Reset race state & start countdown
     this.applyQualityProfile(this.qualityManager.currentProfile);
@@ -1055,6 +1096,11 @@ export class Game {
     this.tireSpraySystem.dispose();
     this.environmentManager.dispose();
     this.assetManager.dispose();
+    if (this.racingLineVisual) {
+      this.sceneManager.scene.remove(this.racingLineVisual.mesh);
+      this.racingLineVisual.dispose();
+      this.racingLineVisual = null;
+    }
     this.aiSystem.dispose();
     this.garageManager.dispose();
     this.trackSelectionModal.close();

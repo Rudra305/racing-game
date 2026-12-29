@@ -74,12 +74,12 @@ export class AICollisionAvoidance {
         }
       }
 
-      // 2. Side-by-side radar: vehicles abreast (-3.5m to +3.5m)
-      if (Math.abs(distAhead) < 4.0) {
+      // 2. Side-by-side radar: vehicles abreast (-3.6m to +3.6m)
+      if (Math.abs(distAhead) < 3.6) {
         const sideDelta = other.lateralDist - myLateralDist;
-        if (Math.abs(sideDelta) < 2.8) {
-          // Gentle lateral cushion away from adjacent car
-          const cushion = (2.8 - Math.abs(sideDelta)) * 0.75;
+        if (Math.abs(sideDelta) < 3.4) {
+          // Lateral cushion away from adjacent car so cars do not rub panels through a corner
+          const cushion = (3.4 - Math.abs(sideDelta)) * 1.0;
           targetOffset += sideDelta > 0 ? -cushion : cushion;
         }
       }

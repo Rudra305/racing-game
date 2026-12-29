@@ -14,6 +14,11 @@ export class CheckpointManager {
 
   private checkpoints: Checkpoint[];
   private visitedIndices: Set<number> = new Set();
+  private readonly _result: CheckpointValidationResult = {
+    valid: false,
+    isLapCompletion: false,
+    checkpointIndex: -1
+  };
 
   constructor(checkpoints: Checkpoint[]) {
     this.checkpoints = checkpoints;
@@ -37,38 +42,43 @@ export class CheckpointManager {
   }
 
   /**
-   * Evaluates vehicle position against checkpoints.
-   * Returns validation result if a checkpoint is triggered.
+   * Evaluates vehicle position against the next expected checkpoint only.
+   * Checkpoints must be passed in order, and lingering near a gate cannot
+   * re-trigger it, so cutting the course or driving backwards cannot register progress.
    */
   public updateVehiclePosition(position: THREE.Vector3): CheckpointValidationResult {
-    for (let i = 0; i < this.checkpoints.length; i++) {
-      const cp = this.checkpoints[i];
-      if (cp.isPassedByVehicle(position)) {
-        return this.onPassed(i);
-      }
+    if (this.totalCheckpoints === 0) {
+      return this.setResult(false, false, -1);
     }
 
-    return { valid: false, isLapCompletion: false, checkpointIndex: -1 };
+    const expected = this.nextCheckpoint;
+    const cp = this.checkpoints[expected];
+    if (!cp || !cp.isPassedByVehicle(position)) {
+      return this.setResult(false, false, -1);
+    }
+
+    if (expected === 0) {
+      // Reaching the start/finish gate again after visiting every intermediate gate = lap complete
+      const required = this.totalCheckpoints - 1;
+      if (this.visitedIndices.size < required) {
+        return this.setResult(false, false, 0);
+      }
+      this.visitedIndices.clear();
+      this.currentCheckpoint = 0;
+      this.lastValidCheckpoint = 0;
+      return this.setResult(true, true, 0);
+    }
+
+    this.visitedIndices.add(expected);
+    this.currentCheckpoint = expected;
+    this.lastValidCheckpoint = expected;
+    return this.setResult(true, false, expected);
   }
 
-  private onPassed(index: number): CheckpointValidationResult {
-    // Checkpoint 0 is Start/Finish line
-    if (index === 0) {
-      // Must have passed at least 80% of intermediate checkpoints to validate a lap
-      const requiredIntermediate = Math.max(1, Math.floor((this.totalCheckpoints - 1) * 0.8));
-      if (this.visitedIndices.size >= requiredIntermediate) {
-        this.visitedIndices.clear();
-        this.lastValidCheckpoint = 0;
-        this.currentCheckpoint = 0;
-        return { valid: true, isLapCompletion: true, checkpointIndex: 0 };
-      }
-      return { valid: false, isLapCompletion: false, checkpointIndex: 0 };
-    }
-
-    // Intermediate checkpoint
-    this.visitedIndices.add(index);
-    this.lastValidCheckpoint = index;
-    this.currentCheckpoint = index;
-    return { valid: true, isLapCompletion: false, checkpointIndex: index };
+  private setResult(valid: boolean, isLapCompletion: boolean, checkpointIndex: number): CheckpointValidationResult {
+    this._result.valid = valid;
+    this._result.isLapCompletion = isLapCompletion;
+    this._result.checkpointIndex = checkpointIndex;
+    return this._result;
   }
 }
