@@ -116,6 +116,13 @@ export class ResultsModal {
 
     // Milestone Unlock Badges
     let unlockNotifsHtml = '';
+    if (reward.completedCircuit) {
+      unlockNotifsHtml += `
+        <div style="background: rgba(46, 160, 67, 0.2); border: 1px solid #2ea043; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; color: #7ee787; font-weight: 800; font-size: 13px;">
+          <span>CIRCUIT COMPLETED — AI DIFFICULTY RISES FOR THE NEXT RACE</span>
+        </div>
+      `;
+    }
     if (reward.leveledUp) {
       unlockNotifsHtml += `
         <div style="background: rgba(210, 153, 34, 0.2); border: 1px solid #d29922; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; color: #f1e05a; font-weight: 800; font-size: 14px;">

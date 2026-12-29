@@ -8,6 +8,7 @@ import { StartGrid } from '../../tracks/StartGrid';
 import { NearbyVehicleInfo } from './AICollisionAvoidance';
 import { PositionManager } from '../race/PositionManager';
 import { VehicleRegistry } from '../../vehicles/VehicleRegistry';
+import { VehicleDefinition } from '../../vehicles/VehicleDefinition';
 
 // Distinct driver personalities: pace (corner speed), aggression (passing), consistency (mistake rate)
 export const DEFAULT_AI_ROSTER: AIDriverProfile[] = [
@@ -36,20 +37,26 @@ export class AISystem {
     track: Track,
     aiCount: number = 5,
     difficulty: AIDifficultyLevel = AIDifficultyLevel.NORMAL,
-    totalLaps: number = 3
+    totalLaps: number = 3,
+    vehicleIds?: string[]
   ) {
     this.track = track;
     this.difficulty = difficulty;
     this.racingLine = new AIRacingLine(track.sampler);
 
-    this.createOpponents(aiCount, totalLaps);
+    this.createOpponents(aiCount, totalLaps, vehicleIds);
   }
 
-  public createOpponents(count: number, totalLaps: number = 3): void {
+  public createOpponents(count: number, totalLaps: number = 3, vehicleIds?: string[]): void {
     this.opponents = [];
     const clampedCount = Math.min(DEFAULT_AI_ROSTER.length, Math.max(1, count));
     const trackPreset = this.track.definition.environmentPreset || this.track.definition.name;
-    const suggestedVehicles = VehicleRegistry.getSuggestedAIVehicles(trackPreset, clampedCount);
+    const careerVehicles = (vehicleIds ?? [])
+      .map((id) => VehicleRegistry.get(id))
+      .filter((def): def is VehicleDefinition => !!def);
+    const suggestedVehicles = careerVehicles.length > 0
+      ? careerVehicles
+      : VehicleRegistry.getSuggestedAIVehicles(trackPreset, clampedCount);
 
     for (let i = 0; i < clampedCount; i++) {
       const profile = DEFAULT_AI_ROSTER[i];

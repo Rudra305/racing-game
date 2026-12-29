@@ -85,6 +85,23 @@ describe('VehiclePhysics — acceleration, braking, coasting', () => {
     expect(peakDecel).toBeLessThan(25.0);
   });
 
+  it('brakes at full strength even while throttle is still held', () => {
+    const physics = spawn(SPORTS_CAR_CONFIG);
+    accelerateTo(physics, 105, 12);
+    const startSpeed = physics.speedKmH;
+
+    let peakDecel = 0;
+    for (let i = 0; i < Math.round(1.0 / SIM_DT); i++) {
+      // Digital keys: accelerate frequently overlaps the braking zone
+      physics.setInputs(1, 1, centerlineSteer(track, physics), false);
+      stepVehicleOnTrack(track, physics, SIM_DT);
+      peakDecel = Math.max(peakDecel, -physics.acceleration);
+    }
+
+    expect(peakDecel).toBeGreaterThan(8.0);
+    expect(startSpeed - physics.speedKmH).toBeGreaterThan(25);
+  });
+
   it('coasts down smoothly when throttle and brake are released', () => {
     const physics = spawn(SPORTS_CAR_CONFIG);
     accelerateTo(physics, 75, 12);

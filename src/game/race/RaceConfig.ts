@@ -5,6 +5,9 @@ export enum AIDifficultyLevel {
   EXPERT = 'EXPERT'
 }
 
+/** 'AUTO' follows the career ramp (rises with each completed circuit); any other value is a manual override. */
+export type AIDifficultyPreference = 'AUTO' | AIDifficultyLevel;
+
 export interface RubberBandingConfig {
   enabled: boolean;
   strength: number; // 0.0 to 1.0 (default 0)

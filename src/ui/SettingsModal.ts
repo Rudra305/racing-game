@@ -1,6 +1,6 @@
 import { SteeringSystem, SteeringPreset, SteeringAssistMode } from '../vehicles/SteeringSystem';
 import { VEHICLE_PRESETS, VehicleConfig } from '../vehicles/VehicleConfig';
-import { AIDifficultyLevel } from '../game/race/RaceConfig';
+import { AIDifficultyPreference } from '../game/race/RaceConfig';
 import { ProgressionManager } from '../progression/ProgressionManager';
 import { ModalFocusTrap } from './ModalFocus';
 
@@ -9,7 +9,7 @@ export interface SettingsModalCallbacks {
   onTrackChanged: (trackId: string) => void;
   onOpenTrackModal?: () => void;
   onQualityChanged?: (level: 'AUTO' | 'LOW' | 'MEDIUM' | 'HIGH') => void;
-  onAIDifficultyChanged?: (difficulty: AIDifficultyLevel) => void;
+  onAIDifficultyChanged?: (preference: AIDifficultyPreference) => void;
   onAICountChanged?: (count: number) => void;
   onWeatherChanged?: (weather: 'CLEAR' | 'CLOUDY' | 'LIGHT_RAIN' | 'HEAVY_RAIN' | 'CYCLE') => void;
   onMasterVolumeChanged?: (volume: number) => void;
@@ -136,10 +136,11 @@ export class SettingsModal {
           <div style="flex: 1;">
             <label for="setting-ai-difficulty" style="display: block; font-size: 11px; font-weight: 700; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.08em;">AI Difficulty</label>
             <select id="setting-ai-difficulty" style="width: 100%; background: #161d27; border: 1px solid rgba(255,255,255,0.15); color: #fff; padding: 8px 10px; border-radius: 6px; font-size: 12px; font-family: monospace; cursor: pointer;">
-              <option value="EASY">Easy (Relaxed)</option>
-              <option value="NORMAL" selected>Normal (Balanced)</option>
-              <option value="HARD">Hard (Aggressive)</option>
-              <option value="EXPERT">Expert (Flawless)</option>
+              <option value="AUTO" selected>Career (rises each circuit)</option>
+              <option value="EASY">Manual: Easy (Relaxed)</option>
+              <option value="NORMAL">Manual: Normal (Balanced)</option>
+              <option value="HARD">Manual: Hard (Aggressive)</option>
+              <option value="EXPERT">Manual: Expert (Flawless)</option>
             </select>
           </div>
         </div>
@@ -305,11 +306,11 @@ export class SettingsModal {
     });
 
     this.aiDifficultySelect.addEventListener('change', () => {
-      const diff = this.aiDifficultySelect.value as AIDifficultyLevel;
+      const preference = this.aiDifficultySelect.value as AIDifficultyPreference;
       try {
-        localStorage.setItem('racingGame.aiDifficulty', diff);
+        localStorage.setItem('racingGame.aiDifficultyMode', preference);
       } catch {}
-      this.callbacks.onAIDifficultyChanged?.(diff);
+      this.callbacks.onAIDifficultyChanged?.(preference);
     });
 
     this.trackPresetSelect.addEventListener('change', () => {
@@ -385,9 +386,9 @@ export class SettingsModal {
     }
   }
 
-  public setAIDifficulty(diff: AIDifficultyLevel): void {
+  public setAIDifficulty(preference: AIDifficultyPreference): void {
     if (this.aiDifficultySelect) {
-      this.aiDifficultySelect.value = diff;
+      this.aiDifficultySelect.value = preference;
     }
   }
 
@@ -421,7 +422,7 @@ export class SettingsModal {
     }
 
     try {
-      const savedDiff = localStorage.getItem('racingGame.aiDifficulty');
+      const savedDiff = localStorage.getItem('racingGame.aiDifficultyMode');
       if (savedDiff && this.aiDifficultySelect) {
         this.aiDifficultySelect.value = savedDiff;
       }

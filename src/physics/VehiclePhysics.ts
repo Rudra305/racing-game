@@ -247,6 +247,11 @@ export class VehiclePhysics {
     // Loose surfaces reduce usable acceleration and braking modulation
     effectiveThrottle = Math.min(1.0, effectiveThrottle * surfaceProps.accelerationModifier);
     effectiveBrakeInput = Math.min(1.0, effectiveBrakeInput * surfaceProps.brakingModifier);
+    // Brake pedal overrides throttle while driving forward: with digital keys players often
+    // hold accelerate through the braking zone, which previously cancelled part of the brake force.
+    if (this.drivetrain.currentGear !== -1 && effectiveBrakeInput > 0.05) {
+      effectiveThrottle = 0;
+    }
     const requestedDriveForce = this.drivetrain.update(dt, effectiveThrottle, this.forwardSpeed);
 
     // 5. Tire Forces (Longitudinal & Lateral Friction Ellipse)
@@ -325,7 +330,7 @@ export class VehiclePhysics {
       const maxYawRate = gripYawRate * gripAllowance;
       targetYawRate = Math.max(-maxYawRate, Math.min(maxYawRate, targetYawRate));
 
-      this.yawRate += (targetYawRate - this.yawRate) * Math.min(1.0, 16.0 * dt);
+      this.yawRate += (targetYawRate - this.yawRate) * Math.min(1.0, 22.0 * dt);
       this.heading += this.yawRate * dt;
 
       // Wrap heading between [-PI, PI]

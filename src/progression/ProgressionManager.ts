@@ -7,8 +7,14 @@ import {
   UNLOCK_MILESTONES
 } from './ProgressionTypes';
 import { AIDifficultyLevel } from '../game/race/RaceConfig';
+import { canonicalTrackId, getCareerDifficulty } from './CareerLadder';
 
 const STORAGE_KEY = 'apex_racer_progression_v1';
+/** Flat XP needed for every driver level; one completed circuit always earns at least a level. */
+export const XP_PER_LEVEL = 700;
+/** First-time circuit completion bonus (applied on top of the difficulty multiplier). */
+export const CIRCUIT_COMPLETION_XP = 600;
+export const CIRCUIT_COMPLETION_CREDITS = 600;
 
 export class ProgressionManager {
   private static instance: ProgressionManager | null = null;
@@ -32,8 +38,9 @@ export class ProgressionManager {
       playerLevel: 1,
       xp: 0,
       credits: 1000,
-      unlockedVehicles: ['sports_porsche_930', 'rally_subaru_22b', 'suv_ford_raptor'],
+      unlockedVehicles: ['sports_porsche_930', 'rally_subaru_22b', 'suv_ford_f150_raptor'],
       unlockedTracks: ['alpine-circuit'],
+      completedTracks: [],
       personalBests: {},
       stats: {
         racesCompleted: 0,
@@ -88,6 +95,7 @@ export class ProgressionManager {
         settings: { ...defaults.settings, ...(parsed.settings || {}) },
         unlockedVehicles: Array.isArray(parsed.unlockedVehicles) ? parsed.unlockedVehicles : defaults.unlockedVehicles,
         unlockedTracks: Array.isArray(parsed.unlockedTracks) ? parsed.unlockedTracks : defaults.unlockedTracks,
+        completedTracks: Array.isArray(parsed.completedTracks) ? parsed.completedTracks : defaults.completedTracks,
         personalBests: parsed.personalBests || {}
       };
     } catch (err) {
@@ -129,8 +137,21 @@ export class ProgressionManager {
     }
   }
 
-  public getRequiredXpForNextLevel(level: number = this.data.playerLevel): number {
-    return level * 500;
+  public getRequiredXpForNextLevel(_level: number = this.data.playerLevel): number {
+    return XP_PER_LEVEL;
+  }
+
+  /** AI difficulty the player should face on a circuit for their current career progress. */
+  public getCareerDifficulty(trackId: string): AIDifficultyLevel {
+    return getCareerDifficulty(trackId, this.data.completedTracks);
+  }
+
+  public isCircuitCompleted(trackId: string): boolean {
+    return this.data.completedTracks.includes(canonicalTrackId(trackId));
+  }
+
+  public getCompletedCircuitCount(): number {
+    return this.data.completedTracks.length;
   }
 
   public isVehicleUnlocked(vehicleId: string): boolean {
@@ -141,8 +162,7 @@ export class ProgressionManager {
   public isTrackUnlocked(trackId: string): boolean {
     if (this.data.debugUnlockAll) return true;
     // Canonicalize track IDs
-    const id = trackId === 'canyon-diablo' ? 'desert-canyon' :
-               trackId === 'grand-prix' ? 'gp-technical' : trackId;
+    const id = canonicalTrackId(trackId);
     return this.data.unlockedTracks.includes(id);
   }
 
@@ -157,8 +177,7 @@ export class ProgressionManager {
   }
 
   public getTrackUnlockRequirement(trackId: string): string | null {
-    const id = trackId === 'canyon-diablo' ? 'desert-canyon' :
-               trackId === 'grand-prix' ? 'gp-technical' : trackId;
+    const id = canonicalTrackId(trackId);
     if (this.isTrackUnlocked(id)) return null;
     for (const milestone of UNLOCK_MILESTONES) {
       if (milestone.trackIds && milestone.trackIds.includes(id)) {
@@ -169,8 +188,7 @@ export class ProgressionManager {
   }
 
   public getPersonalBest(trackId: string): PersonalBestRecord | null {
-    const id = trackId === 'canyon-diablo' ? 'desert-canyon' :
-               trackId === 'grand-prix' ? 'gp-technical' : trackId;
+    const id = canonicalTrackId(trackId);
     return this.data.personalBests[id] || null;
   }
 
@@ -216,8 +234,7 @@ export class ProgressionManager {
       trackDistanceMeters = 3000
     } = params;
 
-    const canonicalTrackId = trackId === 'canyon-diablo' ? 'desert-canyon' :
-                             trackId === 'grand-prix' ? 'gp-technical' : trackId;
+    const canonicalId = canonicalTrackId(trackId);
 
     // 1. Calculate Base Rewards
     let baseXP = 150;
@@ -248,8 +265,17 @@ export class ProgressionManager {
     else if (difficulty === AIDifficultyLevel.HARD) diffMult = 1.3;
     else if (difficulty === AIDifficultyLevel.EXPERT) diffMult = 1.6;
 
-    const earnedXP = Math.round(baseXP * diffMult);
-    const earnedCredits = Math.round(baseCredits * diffMult);
+    // First finish on a circuit completes it: flat bonus so every completed circuit
+    // advances exactly one driver level and unlocks the next circuit on the ladder.
+    const completedCircuit = totalTime > 0 && !this.data.completedTracks.includes(canonicalId);
+    const bonusXP = completedCircuit ? CIRCUIT_COMPLETION_XP : 0;
+    const bonusCredits = completedCircuit ? CIRCUIT_COMPLETION_CREDITS : 0;
+    if (completedCircuit) {
+      this.data.completedTracks.push(canonicalId);
+    }
+
+    const earnedXP = Math.round(baseXP * diffMult) + bonusXP;
+    const earnedCredits = Math.round(baseCredits * diffMult) + bonusCredits;
 
     const oldLevel = this.data.playerLevel;
     this.data.xp += earnedXP;
@@ -292,12 +318,12 @@ export class ProgressionManager {
     let isNewPersonalBestLap = false;
     let isNewPersonalBestRace = false;
 
-    const existingPB = this.data.personalBests[canonicalTrackId];
+    const existingPB = this.data.personalBests[canonicalId];
     if (!existingPB) {
       if (bestLapTime > 0 && totalTime > 0) {
         isNewPersonalBestLap = true;
         isNewPersonalBestRace = true;
-        this.data.personalBests[canonicalTrackId] = {
+        this.data.personalBests[canonicalId] = {
           bestLap: bestLapTime,
           bestTotalTime: totalTime,
           date: new Date().toISOString().split('T')[0]
@@ -328,7 +354,7 @@ export class ProgressionManager {
 
     // Track usage
     stats.vehicleUsage[vehicleId] = (stats.vehicleUsage[vehicleId] || 0) + 1;
-    stats.trackUsage[canonicalTrackId] = (stats.trackUsage[canonicalTrackId] || 0) + 1;
+    stats.trackUsage[canonicalId] = (stats.trackUsage[canonicalId] || 0) + 1;
 
     // Recalculate favorites
     let maxVCount = 0;
@@ -362,6 +388,7 @@ export class ProgressionManager {
       newLevel: this.data.playerLevel,
       newUnlockedVehicles,
       newUnlockedTracks,
+      completedCircuit,
       isNewPersonalBestLap,
       isNewPersonalBestRace,
       cleanRaceBonus

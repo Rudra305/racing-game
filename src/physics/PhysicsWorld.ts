@@ -19,18 +19,26 @@ export class PhysicsWorld {
   private vehiclePhysics: VehiclePhysics;
   private aiVehicles: VehiclePhysics[] = [];
   private onImpact?: ImpactCallback;
+  private onAIContact?: ImpactCallback;
   private isCollisionDebugEnabled: boolean = false;
   private collisionDebugMesh: THREE.Mesh | null = null;
   private playerImpactCooldown: number = 0;
+  private aiContactCooldown: number = 0;
   private lastBarrierCollided: boolean = false;
 
   // Pre-allocated scratch objects for zero-allocation performance
   private _allCars: VehiclePhysics[] = [];
 
-  constructor(track: Track, vehiclePhysics: VehiclePhysics, onImpact?: ImpactCallback) {
+  constructor(
+    track: Track,
+    vehiclePhysics: VehiclePhysics,
+    onImpact?: ImpactCallback,
+    onAIContact?: ImpactCallback
+  ) {
     this.track = track;
     this.vehiclePhysics = vehiclePhysics;
     this.onImpact = onImpact;
+    this.onAIContact = onAIContact;
   }
 
   public setTrack(track: Track): void {
@@ -88,7 +96,11 @@ export class PhysicsWorld {
     if (this.playerImpactCooldown > 0) {
       this.playerImpactCooldown -= dt;
     }
+    if (this.aiContactCooldown > 0) {
+      this.aiContactCooldown -= dt;
+    }
     let playerImpactSpeed = 0;
+    let aiContactSpeed = 0;
     let playerCollidedWithBarrier = false;
 
     // 1. Step Player Vehicle Ground Metrics, Physics & Barrier Collision
@@ -120,6 +132,8 @@ export class PhysicsWorld {
           hadVehicleContact = true;
           if (i === 0) {
             playerImpactSpeed = Math.max(playerImpactSpeed, severity);
+          } else {
+            aiContactSpeed = Math.max(aiContactSpeed, severity);
           }
         }
       }
@@ -141,6 +155,13 @@ export class PhysicsWorld {
       this.playerImpactCooldown = IMPACT_COOLDOWN;
       const normalized = Math.max(0.08, Math.min(1.0, playerImpactSpeed / IMPACT_FULL_SPEED));
       this.onImpact(normalized);
+    }
+
+    // AI-vs-AI contact: softer, longer-debounced impact cue so midfield fights are audible
+    if (aiContactSpeed >= MIN_IMPACT_SPEED && this.aiContactCooldown <= 0 && this.onAIContact) {
+      this.aiContactCooldown = IMPACT_COOLDOWN * 2;
+      const normalized = Math.max(0.06, Math.min(0.5, (aiContactSpeed / IMPACT_FULL_SPEED) * 0.6));
+      this.onAIContact(normalized);
     }
 
     // Collision debug mesh
